@@ -1,0 +1,53 @@
+{
+  "name": "eforum",
+  "version": "0.0.0",
+  "private": true,
+  "packageManager": "yarn@4.12.0",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "dev": "wrangler dev",
+    "start": "wrangler dev",
+    "gen": "wrangler types",
+    "check": "tsgo",
+    "format": "prettier -w .",
+    "database:generate": "drizzle-kit generate && tsx scripts/link-migrations.ts",
+    "database:migrate": "wrangler d1 migrations apply eforum",
+    "auth:gen": "auth generate --config ./src/services/auth/static.ts --output ./src/services/database/schemas/auth.ts",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "prepare": "effect-tsgo patch"
+  },
+  "exports": {
+    "./api": "./src/api/interfaces/index.ts"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-pool-workers": "^0.12.4",
+    "@effect/tsgo": "0.2.1",
+    "@effect/vitest": "^4.0.0-beta.43",
+    "@trivago/prettier-plugin-sort-imports": "^6.0.2",
+    "@types/node": "^25.5.0",
+    "@typescript/native-preview": "latest",
+    "auth": "^1.5.6",
+    "drizzle-kit": "1.0.0-beta.20",
+    "effect-solutions": "^0.4.13",
+    "prettier": "^3.8.1",
+    "tsx": "^4.21.0",
+    "typescript": "^5.5.2",
+    "vitest": "~3.2.0",
+    "wrangler": "^4.79.0"
+  },
+  "dependencies": {
+    "@better-auth/core": "^1.5.6",
+    "@better-auth/drizzle-adapter": "^1.5.6",
+    "@better-auth/utils": "0.3.1",
+    "@better-fetch/fetch": "^1.1.21",
+    "@opentelemetry/api": "^1.9.1",
+    "better-auth": "^1.5.6",
+    "better-call": "1.3.2",
+    "dotenv": "^17.4.0",
+    "drizzle-orm": "1.0.0-beta.20",
+    "effect": "^4.0.0-beta.43",
+    "jose": "^6.2.2",
+    "uuid": "^13.0.0"
+  }
+}

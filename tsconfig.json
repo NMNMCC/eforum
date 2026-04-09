@@ -1,0 +1,33 @@
+{
+  "compilerOptions": {
+    "plugins": [{"name": "@effect/language-service"}],
+
+    "target": "es2024",
+    "lib": ["es2024"],
+    "jsx": "react-jsx",
+
+    "module": "preserve",
+    "moduleResolution": "Bundler",
+    "resolveJsonModule": true,
+
+    "allowJs": true,
+    "checkJs": false,
+
+    "noEmit": true,
+
+    "isolatedModules": true,
+    "allowSyntheticDefaultImports": true,
+    "forceConsistentCasingInFileNames": true,
+
+    "strict": true,
+    "exactOptionalPropertyTypes": true,
+    "noUnusedLocals": true,
+    "noImplicitOverride": true,
+    "moduleDetection": "force",
+
+    "skipLibCheck": true,
+    "types": ["./worker-configuration.d.ts", "node", "@cloudflare/vitest-pool-workers"]
+  },
+  "include": ["worker-configuration.d.ts", "**/*.ts"],
+  "$schema": "https://raw.githubusercontent.com/Effect-TS/tsgo/refs/heads/main/schema.json"
+}

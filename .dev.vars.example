@@ -1,0 +1,4 @@
+# Copy this file to .dev.vars and fill in actual values
+GITHUB_CLIENT_ID=your-github-client-id
+GITHUB_CLIENT_SECRET=your-github-client-secret
+BETTER_AUTH_SECRET=generate-a-random-secret-at-least-16-chars
