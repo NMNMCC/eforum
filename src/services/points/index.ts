@@ -1,9 +1,11 @@
 import {Effect, Layer, ServiceMap} from "effect"
-import {desc, eq, lt, sql} from "drizzle-orm"
+import {and, desc, eq, lt, sql} from "drizzle-orm"
 
 import type {PointAction} from "../../enums"
 import {Database, DatabaseError, schema} from "../database"
+import {paginate} from "../database/helpers"
 import {PointsError} from "./errors"
+import {computeLevel} from "./helpers"
 import type {BadgeInfo, PointBalance, PointTransaction} from "./types"
 
 export {PointsError} from "./errors"
@@ -37,8 +39,6 @@ export class Points extends ServiceMap.Service<Points, PointsShape>()("eforum/Po
     Points,
     Effect.gen(function* () {
       const db = yield* Database
-
-      const computeLevel = (totalPoints: number) => Math.floor(Math.sqrt(totalPoints / 100)) + 1
 
       return Points.of({
         award: (userId, data) =>
@@ -102,23 +102,13 @@ export class Points extends ServiceMap.Service<Points, PointsShape>()("eforum/Po
           }),
 
         getBalance: userId =>
-          Effect.gen(function* () {
-            const rows = yield* db(drizzle =>
-              drizzle
-                .select({
-                  userId: schema.user_points.user_id,
-                  totalPoints: schema.user_points.total_points,
-                  level: schema.user_points.level,
-                })
-                .from(schema.user_points)
-                .where(eq(schema.user_points.user_id, userId))
-                .limit(1)
+          db(d => d.query.user_points.findFirst({where: {user_id: userId}})).pipe(
+            Effect.map(row =>
+              row
+                ? {userId: row.user_id, totalPoints: row.total_points, level: row.level}
+                : {userId, totalPoints: 0, level: 1}
             )
-            if (rows.length === 0) {
-              return {userId, totalPoints: 0, level: 1}
-            }
-            return rows[0]
-          }),
+          ),
 
         listTransactions: (userId, opts) =>
           Effect.gen(function* () {
@@ -139,63 +129,51 @@ export class Points extends ServiceMap.Service<Points, PointsShape>()("eforum/Po
                   createdAt: schema.point_transactions.created_at,
                 })
                 .from(schema.point_transactions)
-                .where(sql`${sql.join(conditions, sql` AND `)}`)
+                .where(and(...conditions))
                 .orderBy(desc(schema.point_transactions.created_at))
                 .limit(limit + 1)
             )
 
-            const hasMore = rows.length > limit
-            const data = hasMore ? rows.slice(0, limit) : rows
-            const cursor = hasMore ? String(data[data.length - 1].createdAt) : null
-
-            return {data: data as PointTransaction[], cursor}
+            return paginate(rows, limit, r => String(r.createdAt)) as {
+              data: PointTransaction[]
+              cursor: string | null
+            }
           }),
 
         awardBadge: (userId, badgeId) =>
           Effect.gen(function* () {
-            const badge = yield* db(drizzle =>
-              drizzle
-                .select({id: schema.badges.id})
-                .from(schema.badges)
-                .where(eq(schema.badges.id, badgeId))
-                .limit(1)
+            const badge = yield* db(d =>
+              d.query.badges.findFirst({where: {id: badgeId}, columns: {id: true}})
             )
-            if (badge.length === 0) {
+            if (!badge)
               return yield* new PointsError({reason: "badge_not_found", message: "Badge not found"})
-            }
-            const existing = yield* db(drizzle =>
-              drizzle
-                .select({badgeId: schema.user_badges.badge_id})
-                .from(schema.user_badges)
-                .where(
-                  sql`${schema.user_badges.user_id} = ${userId} AND ${schema.user_badges.badge_id} = ${badgeId}`
-                )
-                .limit(1)
+            const existing = yield* db(d =>
+              d.query.user_badges.findFirst({where: {user_id: userId, badge_id: badgeId}})
             )
-            if (existing.length > 0) {
+            if (existing) {
               return yield* new PointsError({
                 reason: "already_awarded",
                 message: "Badge already awarded to this user",
               })
             }
-            yield* db(drizzle =>
-              drizzle.insert(schema.user_badges).values({user_id: userId, badge_id: badgeId})
+            yield* db(d =>
+              d.insert(schema.user_badges).values({user_id: userId, badge_id: badgeId})
             )
           }),
 
         listBadges: userId =>
-          db(drizzle =>
-            drizzle
-              .select({
-                id: schema.badges.id,
-                name: schema.badges.name,
-                description: schema.badges.description,
-                icon: schema.badges.icon,
-                awardedAt: schema.user_badges.awarded_at,
-              })
-              .from(schema.user_badges)
-              .innerJoin(schema.badges, eq(schema.badges.id, schema.user_badges.badge_id))
-              .where(eq(schema.user_badges.user_id, userId))
+          db(d =>
+            d.query.user_badges.findMany({where: {user_id: userId}, with: {badge: true}})
+          ).pipe(
+            Effect.map(rows =>
+              rows.map(r => ({
+                id: r.badge!.id,
+                name: r.badge!.name,
+                description: r.badge!.description,
+                icon: r.badge!.icon,
+                awardedAt: r.awarded_at,
+              }))
+            )
           ),
 
         listAllBadges: () =>

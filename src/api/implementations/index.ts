@@ -13,7 +13,6 @@ import {ReportGroup} from "./groups/report"
 import {SearchGroup} from "./groups/search"
 import {SectionGroup} from "./groups/section"
 import {VoteGroup} from "./groups/vote"
-import {AdminMiddlewareLive} from "./middlewares/admin"
 import {AuthMiddlewareLive} from "./middlewares/auth"
 import {AuthRoutes} from "./routes/auth"
 
@@ -33,6 +32,5 @@ export const Api = HttpApiBuilder.layer(_).pipe(
       AuthRoutes
     ).pipe(Layer.provideMerge(AdminGroup))
   ),
-  Layer.provide(AuthMiddlewareLive),
-  Layer.provide(AdminMiddlewareLive)
+  Layer.provide(AuthMiddlewareLive)
 )

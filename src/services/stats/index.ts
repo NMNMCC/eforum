@@ -1,7 +1,8 @@
 import {Effect, Layer, ServiceMap} from "effect"
-import {between, desc, gte, sql} from "drizzle-orm"
+import {between, desc, eq, gte, sql} from "drizzle-orm"
 
 import {Database, DatabaseError, schema} from "../database"
+import {todayStr} from "./helpers"
 
 interface DailyStats {
   date: string
@@ -40,11 +41,6 @@ export class Stats extends ServiceMap.Service<Stats, StatsShape>()("eforum/Stats
     Effect.gen(function* () {
       const db = yield* Database
 
-      const todayStr = () => {
-        const d = new Date()
-        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
-      }
-
       return Stats.of({
         daily: () =>
           Effect.gen(function* () {
@@ -59,7 +55,7 @@ export class Stats extends ServiceMap.Service<Stats, StatsShape>()("eforum/Stats
                   activeUsers: schema.daily_stats.active_users,
                 })
                 .from(schema.daily_stats)
-                .where(sql`${schema.daily_stats.date} = ${date}`)
+                .where(eq(schema.daily_stats.date, date))
                 .limit(1)
             )
             if (rows.length === 0) {
@@ -80,51 +76,27 @@ export class Stats extends ServiceMap.Service<Stats, StatsShape>()("eforum/Stats
                 sectionId: schema.posts.section_id,
               })
               .from(schema.posts)
-              .where(sql`${schema.posts.status} = 'active'`)
+              .where(eq(schema.posts.status, "active"))
               .orderBy(desc(schema.posts.vote_score))
               .limit(limit)
           ),
 
         activeUsers: limit =>
-          Effect.gen(function* () {
-            const postCounts = yield* db(drizzle =>
-              drizzle
-                .select({
-                  userId: schema.posts.user_id,
-                  count: sql<number>`count(*)`.as("post_count"),
-                })
-                .from(schema.posts)
-                .groupBy(schema.posts.user_id)
-            )
-
-            const commentCounts = yield* db(drizzle =>
-              drizzle
-                .select({
-                  userId: schema.comments.user_id,
-                  count: sql<number>`count(*)`.as("comment_count"),
-                })
-                .from(schema.comments)
-                .groupBy(schema.comments.user_id)
-            )
-
-            const map = new Map<string, {postCount: number; commentCount: number}>()
-            for (const r of postCounts) {
-              map.set(r.userId, {postCount: r.count, commentCount: 0})
-            }
-            for (const r of commentCounts) {
-              const entry = map.get(r.userId)
-              if (entry) {
-                entry.commentCount = r.count
-              } else {
-                map.set(r.userId, {postCount: 0, commentCount: r.count})
-              }
-            }
-
-            return Array.from(map.entries())
-              .map(([userId, counts]) => ({userId, ...counts}))
-              .sort((a, b) => b.postCount + b.commentCount - (a.postCount + a.commentCount))
-              .slice(0, limit)
-          }),
+          db(drizzle =>
+            drizzle.all<{userId: string; postCount: number; commentCount: number}>(sql`
+              SELECT user_id AS userId,
+                SUM(post_count) AS postCount,
+                SUM(comment_count) AS commentCount
+              FROM (
+                SELECT user_id, count(*) AS post_count, 0 AS comment_count FROM posts GROUP BY user_id
+                UNION ALL
+                SELECT user_id, 0, count(*) FROM comments GROUP BY user_id
+              )
+              GROUP BY user_id
+              ORDER BY (postCount + commentCount) DESC
+              LIMIT ${limit}
+            `)
+          ),
 
         growth: (from, to) =>
           db(drizzle =>

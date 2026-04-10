@@ -1,7 +1,7 @@
 import {Effect, Layer, ServiceMap} from "effect"
-import {and, desc, eq, gte, lte, sql} from "drizzle-orm"
 
 import {Database, DatabaseError, schema} from "../database"
+import {authorName} from "../database/helpers"
 
 export interface AuditEntry {
   id: string
@@ -54,37 +54,37 @@ export class Audit extends ServiceMap.Service<Audit, AuditShape>()("eforum/Audit
 
         query: opts =>
           Effect.gen(function* () {
-            const conditions = []
-            if (opts.actorId) conditions.push(eq(schema.audit_logs.actor_id, opts.actorId))
-            if (opts.action) conditions.push(eq(schema.audit_logs.action, opts.action))
-            if (opts.from) conditions.push(gte(schema.audit_logs.created_at, opts.from))
-            if (opts.to) conditions.push(lte(schema.audit_logs.created_at, opts.to))
-            if (opts.cursor) conditions.push(lte(schema.audit_logs.id, opts.cursor))
-
-            const where = conditions.length > 0 ? and(...conditions) : undefined
-
-            return yield* db(drizzle =>
-              drizzle
-                .select({
-                  id: schema.audit_logs.id,
-                  actorId: schema.audit_logs.actor_id,
-                  actorName: sql<string>`coalesce(${schema.user_profiles.display_name}, ${schema.users.name})`,
-                  action: schema.audit_logs.action,
-                  resourceType: schema.audit_logs.resource_type,
-                  resourceId: schema.audit_logs.resource_id,
-                  metadata: schema.audit_logs.metadata,
-                  createdAt: schema.audit_logs.created_at,
-                })
-                .from(schema.audit_logs)
-                .innerJoin(schema.users, eq(schema.audit_logs.actor_id, schema.users.id))
-                .leftJoin(
-                  schema.user_profiles,
-                  eq(schema.audit_logs.actor_id, schema.user_profiles.user_id)
-                )
-                .where(where)
-                .orderBy(desc(schema.audit_logs.created_at))
-                .limit(opts.limit ?? 50)
+            const rows = yield* db(d =>
+              d.query.audit_logs.findMany({
+                where: {
+                  ...(opts.actorId ? {actor_id: opts.actorId} : {}),
+                  ...(opts.action ? {action: opts.action} : {}),
+                  ...(opts.from || opts.to
+                    ? {
+                        created_at: {
+                          ...(opts.from ? {gte: opts.from} : {}),
+                          ...(opts.to ? {lte: opts.to} : {}),
+                        },
+                      }
+                    : {}),
+                  ...(opts.cursor ? {id: {lte: opts.cursor}} : {}),
+                },
+                with: {actor: {with: {profile: true}}},
+                orderBy: {created_at: "desc"},
+                limit: opts.limit ?? 50,
+              })
             )
+
+            return rows.map(r => ({
+              id: r.id,
+              actorId: r.actor_id,
+              actorName: authorName(r.actor!),
+              action: r.action,
+              resourceType: r.resource_type,
+              resourceId: r.resource_id,
+              metadata: r.metadata,
+              createdAt: r.created_at,
+            }))
           }),
       })
     })

@@ -1,9 +1,12 @@
 import {Effect, Layer, ServiceMap} from "effect"
-import {and, desc, eq, inArray, lt, sql} from "drizzle-orm"
+import {and, eq, sql} from "drizzle-orm"
 import {parse as uuidParse, v7} from "uuid"
 
+import {pickDefined} from "../_"
 import {Database, DatabaseError, schema} from "../database"
+import {authorName, paginate} from "../database/helpers"
 import {PostError} from "./errors"
+import {setPostFlag} from "./helpers"
 import type {DraftInfo, PostDetail, PostInfo} from "./types"
 
 export {PostError} from "./errors"
@@ -51,123 +54,70 @@ export class Post extends ServiceMap.Service<Post, PostShape>()("eforum/Post") {
     Effect.gen(function* () {
       const db = yield* Database
 
-      const assertOwnership = (userId: string, postId: string) =>
-        Effect.gen(function* () {
-          const rows = yield* db(drizzle =>
-            drizzle
-              .select({id: schema.posts.id, userId: schema.posts.user_id})
-              .from(schema.posts)
-              .where(eq(schema.posts.id, postId))
-              .limit(1)
-          )
-          if (rows.length === 0) {
-            return yield* new PostError({reason: "not_found", message: "Post not found"})
-          }
-          if (rows[0].userId !== userId) {
-            return yield* new PostError({reason: "forbidden", message: "Not the post owner"})
-          }
-        })
-
-      const assertExists = (id: string) =>
-        Effect.gen(function* () {
-          const rows = yield* db(drizzle =>
-            drizzle
-              .select({id: schema.posts.id})
-              .from(schema.posts)
-              .where(eq(schema.posts.id, id))
-              .limit(1)
-          )
-          if (rows.length === 0) {
-            return yield* new PostError({reason: "not_found", message: "Post not found"})
-          }
-        })
-
-      const infoFields = {
-        id: schema.posts.id,
-        userId: schema.posts.user_id,
-        sectionId: schema.posts.section_id,
-        title: schema.posts.title,
-        status: schema.posts.status,
-        isPinned: schema.posts.is_pinned,
-        voteScore: schema.posts.vote_score,
-        commentCount: schema.posts.comment_count,
-        viewCount: schema.posts.view_count,
-        createdAt: schema.posts.createdAt,
-        updatedAt: schema.posts.updatedAt,
-      }
-
       return Post.of({
         list: opts =>
           Effect.gen(function* () {
             const limit = opts.limit ?? 20
-            const conditions = []
-            if (opts.sectionId) conditions.push(eq(schema.posts.section_id, opts.sectionId))
-            if (opts.status) {
-              conditions.push(eq(schema.posts.status, opts.status))
-            } else {
-              conditions.push(inArray(schema.posts.status, ["active", "locked"]))
-            }
-            if (opts.cursor) conditions.push(lt(schema.posts.id, opts.cursor))
-
-            const where = conditions.length > 0 ? and(...conditions) : undefined
-
-            const rows = yield* db(drizzle =>
-              drizzle
-                .select({
-                  ...infoFields,
-                  authorName: sql<string>`coalesce(${schema.user_profiles.display_name}, ${schema.users.name})`,
-                })
-                .from(schema.posts)
-                .innerJoin(schema.users, eq(schema.posts.user_id, schema.users.id))
-                .leftJoin(
-                  schema.user_profiles,
-                  eq(schema.posts.user_id, schema.user_profiles.user_id)
-                )
-                .where(where)
-                .orderBy(desc(schema.posts.createdAt))
-                .limit(limit + 1)
+            const rows = yield* db(d =>
+              d.query.posts.findMany({
+                where: {
+                  ...(opts.sectionId ? {section_id: opts.sectionId} : {}),
+                  status: opts.status ?? {in: ["active", "locked"] as const},
+                  ...(opts.cursor ? {id: {lt: opts.cursor}} : {}),
+                },
+                with: {user: {with: {profile: true}}},
+                orderBy: {createdAt: "desc"},
+                limit: limit + 1,
+              })
             )
-
-            const hasMore = rows.length > limit
-            const data = hasMore ? rows.slice(0, limit) : rows
-            const cursor = hasMore ? data[data.length - 1].id : null
-
-            return {data, cursor}
+            return paginate(
+              rows.map(r => ({
+                id: r.id,
+                userId: r.user_id,
+                sectionId: r.section_id,
+                title: r.title,
+                status: r.status,
+                isPinned: r.is_pinned,
+                voteScore: r.vote_score,
+                commentCount: r.comment_count,
+                viewCount: r.view_count,
+                createdAt: r.createdAt,
+                updatedAt: r.updatedAt,
+                authorName: authorName(r.user!),
+              })),
+              limit,
+              r => r.id
+            )
           }),
 
         get: id =>
           Effect.gen(function* () {
-            const rows = yield* db(drizzle =>
-              drizzle
-                .select({
-                  ...infoFields,
-                  content: schema.posts.content,
-                  lastReplyAt: schema.posts.last_reply_at,
-                  authorName: sql<string>`coalesce(${schema.user_profiles.display_name}, ${schema.users.name})`,
-                  authorAvatarUrl: schema.user_profiles.avatar_url,
-                  sectionName: schema.sections.name,
-                })
-                .from(schema.posts)
-                .innerJoin(schema.users, eq(schema.posts.user_id, schema.users.id))
-                .leftJoin(
-                  schema.user_profiles,
-                  eq(schema.posts.user_id, schema.user_profiles.user_id)
-                )
-                .innerJoin(schema.sections, eq(schema.posts.section_id, schema.sections.id))
-                .where(eq(schema.posts.id, id))
-                .limit(1)
+            const row = yield* db(d =>
+              d.query.posts.findFirst({
+                where: {id},
+                with: {user: {with: {profile: true}}, section: true, tags: true},
+              })
             )
-            if (rows.length === 0) {
-              return yield* new PostError({reason: "not_found", message: "Post not found"})
-            }
-            const tagRows = yield* db(drizzle =>
-              drizzle
-                .select({id: schema.tags.id, name: schema.tags.name})
-                .from(schema.link_post_tag)
-                .innerJoin(schema.tags, eq(schema.link_post_tag.tag_id, schema.tags.id))
-                .where(eq(schema.link_post_tag.post_id, id))
-            )
-            return {...rows[0], tags: tagRows}
+            if (!row) return yield* new PostError({reason: "not_found", message: "Post not found"})
+            return {
+              id: row.id,
+              userId: row.user_id,
+              sectionId: row.section_id,
+              title: row.title,
+              content: row.content,
+              status: row.status,
+              isPinned: row.is_pinned,
+              voteScore: row.vote_score,
+              commentCount: row.comment_count,
+              viewCount: row.view_count,
+              lastReplyAt: row.last_reply_at,
+              createdAt: row.createdAt,
+              updatedAt: row.updatedAt,
+              authorName: authorName(row.user!),
+              authorAvatarUrl: row.user!.profile?.avatar_url ?? null,
+              sectionName: row.section!.name,
+              tags: row.tags.map(t => ({id: t.id, name: t.name})),
+            } satisfies PostDetail
           }),
 
         create: (userId, data) =>
@@ -196,14 +146,18 @@ export class Post extends ServiceMap.Service<Post, PostShape>()("eforum/Post") {
 
         update: (userId, id, updates, opts) =>
           Effect.gen(function* () {
-            if (!opts?.bypassOwnership) yield* assertOwnership(userId, id)
-            const set: Record<string, unknown> = {}
-            if (updates.title !== undefined) set.title = updates.title
-            if (updates.content !== undefined) set.content = updates.content
-            if (Object.keys(set).length > 0) {
-              yield* db(drizzle =>
-                drizzle.update(schema.posts).set(set).where(eq(schema.posts.id, id))
+            if (!opts?.bypassOwnership) {
+              const post = yield* db(d =>
+                d.query.posts.findFirst({where: {id}, columns: {id: true, user_id: true}})
               )
+              if (!post)
+                return yield* new PostError({reason: "not_found", message: "Post not found"})
+              if (post.user_id !== userId)
+                return yield* new PostError({reason: "forbidden", message: "Not the post owner"})
+            }
+            const set = pickDefined({title: updates.title, content: updates.content})
+            if (Object.keys(set).length > 0) {
+              yield* db(d => d.update(schema.posts).set(set).where(eq(schema.posts.id, id)))
             }
             if (updates.tagIds !== undefined) {
               yield* db(drizzle =>
@@ -221,41 +175,22 @@ export class Post extends ServiceMap.Service<Post, PostShape>()("eforum/Post") {
 
         remove: (userId, id, opts) =>
           Effect.gen(function* () {
-            if (!opts?.bypassOwnership) yield* assertOwnership(userId, id)
+            if (!opts?.bypassOwnership) {
+              const post = yield* db(d =>
+                d.query.posts.findFirst({where: {id}, columns: {id: true, user_id: true}})
+              )
+              if (!post)
+                return yield* new PostError({reason: "not_found", message: "Post not found"})
+              if (post.user_id !== userId)
+                return yield* new PostError({reason: "forbidden", message: "Not the post owner"})
+            }
             yield* db(drizzle => drizzle.delete(schema.posts).where(eq(schema.posts.id, id)))
           }),
 
-        pin: id =>
-          Effect.gen(function* () {
-            yield* assertExists(id)
-            yield* db(drizzle =>
-              drizzle.update(schema.posts).set({is_pinned: true}).where(eq(schema.posts.id, id))
-            )
-          }),
-
-        unpin: id =>
-          Effect.gen(function* () {
-            yield* assertExists(id)
-            yield* db(drizzle =>
-              drizzle.update(schema.posts).set({is_pinned: false}).where(eq(schema.posts.id, id))
-            )
-          }),
-
-        lock: id =>
-          Effect.gen(function* () {
-            yield* assertExists(id)
-            yield* db(drizzle =>
-              drizzle.update(schema.posts).set({status: "locked"}).where(eq(schema.posts.id, id))
-            )
-          }),
-
-        unlock: id =>
-          Effect.gen(function* () {
-            yield* assertExists(id)
-            yield* db(drizzle =>
-              drizzle.update(schema.posts).set({status: "active"}).where(eq(schema.posts.id, id))
-            )
-          }),
+        pin: id => setPostFlag(db, id, {is_pinned: true}),
+        unpin: id => setPostFlag(db, id, {is_pinned: false}),
+        lock: id => setPostFlag(db, id, {status: "locked"}),
+        unlock: id => setPostFlag(db, id, {status: "active"}),
 
         incrementViewCount: id =>
           db(drizzle =>
@@ -265,11 +200,11 @@ export class Post extends ServiceMap.Service<Post, PostShape>()("eforum/Post") {
               .where(eq(schema.posts.id, id))
           ).pipe(Effect.asVoid),
 
-        saveDraft: (userId, data) =>
-          Effect.gen(function* () {
-            const id = v7()
-            const idBlob = uuidParse(id)
-            const now = Date.now()
+        saveDraft: (userId, data) => {
+          const id = v7()
+          const idBlob = uuidParse(id)
+          const now = Date.now()
+          return Effect.gen(function* () {
             const rows = yield* db(drizzle =>
               drizzle.all<{id: unknown}>(sql`
                 INSERT INTO post_drafts (id, user_id, section_id, title, content, created_at, updated_at)
@@ -278,11 +213,11 @@ export class Post extends ServiceMap.Service<Post, PostShape>()("eforum/Post") {
                 RETURNING id
               `)
             )
-            if (rows.length === 0) {
+            if (rows.length === 0)
               return yield* new PostError({reason: "limit_reached", message: "Draft limit reached"})
-            }
             return {id}
-          }),
+          })
+        },
 
         listDrafts: userId =>
           db(drizzle =>

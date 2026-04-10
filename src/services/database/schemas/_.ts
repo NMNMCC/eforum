@@ -7,10 +7,15 @@ import {parse, stringify} from "uuid"
  * Saves ~55% storage per column and keeps indexes compact.
  * Transparently converts to/from string at the driver boundary.
  */
-export const uuid = customType<{data: string; driverData: Uint8Array}>({
+export const uuid = customType<{data: string; jsonData: string; driverData: Uint8Array}>({
   dataType: () => "blob",
   toDriver: value => parse(value),
   fromDriver: value => stringify(value),
+  fromJson: value => {
+    if (!value) return null as any
+    const matches = (value as string).match(/.{2}/g)
+    return matches ? stringify(new Uint8Array(matches.map(b => parseInt(b, 16)))) : (null as any)
+  },
 })
 
 /** Reusable created/updated timestamp columns — spread into table definitions: `{ ...audition }`. */

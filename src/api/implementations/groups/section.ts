@@ -6,30 +6,12 @@ import {Section} from "../../../services/section"
 import {Api} from "../../interfaces"
 import {CurrentSession} from "../../interfaces/middlewares/auth"
 import {databaseErrors, sectionErrors} from "../errors"
+import {mapSection} from "./helpers"
 
 export const SectionGroup = HttpApiBuilder.group(Api, "Section", handlers =>
   Effect.gen(function* () {
     const section = yield* Section
     const guard = yield* Guard
-
-    const mapSection = (s: {
-      id: string
-      parentId: string | null
-      name: string
-      description: string | null
-      sortOrder: number
-      rules: string | null
-      postCount: number
-    }) => ({
-      id: s.id,
-      name: s.name,
-      description: s.description,
-      parentId: s.parentId,
-      sortOrder: s.sortOrder,
-      rules: s.rules,
-      postCount: s.postCount,
-      createdAt: 0,
-    })
 
     return handlers
       .handle("listSections", () =>

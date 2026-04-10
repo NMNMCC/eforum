@@ -1,12 +1,46 @@
 import {Effect, Layer, ServiceMap} from "effect"
-import {and, asc, eq, sql} from "drizzle-orm"
+import {eq, sql} from "drizzle-orm"
+import {parse} from "uuid"
 
 import {Database, DatabaseError, schema} from "../database"
+import {authorName, paginate} from "../database/helpers"
 import {CommentError} from "./errors"
 import type {CommentInfo} from "./types"
 
 export {CommentError} from "./errors"
 export type {CommentInfo} from "./types"
+
+const mapComment = (r: {
+  id: string
+  post_id: string
+  user_id: string
+  parent_id: string | null
+  quote_id: string | null
+  content: string
+  floor: number
+  status: string
+  vote_score: number
+  createdAt: Date
+  updatedAt: Date
+  user: {
+    name: string
+    profile: {display_name: string | null; avatar_url: string | null} | null
+  } | null
+}): CommentInfo => ({
+  id: r.id,
+  postId: r.post_id,
+  userId: r.user_id,
+  parentId: r.parent_id,
+  quoteId: r.quote_id,
+  content: r.content,
+  floor: r.floor,
+  status: r.status as CommentInfo["status"],
+  voteScore: r.vote_score,
+  createdAt: r.createdAt,
+  updatedAt: r.updatedAt,
+  authorName: authorName(r.user!),
+  authorAvatarUrl: r.user?.profile?.avatar_url ?? null,
+})
 
 interface CommentShape {
   readonly get: (id: string) => Effect.Effect<CommentInfo, CommentError | DatabaseError>
@@ -37,111 +71,39 @@ export class Comment extends ServiceMap.Service<Comment, CommentShape>()("eforum
     Effect.gen(function* () {
       const db = yield* Database
 
-      const assertOwnership = (userId: string, commentId: string) =>
-        Effect.gen(function* () {
-          const rows = yield* db(drizzle =>
-            drizzle
-              .select({id: schema.comments.id, userId: schema.comments.user_id})
-              .from(schema.comments)
-              .where(eq(schema.comments.id, commentId))
-              .limit(1)
-          )
-          if (rows.length === 0) {
-            return yield* new CommentError({reason: "not_found", message: "Comment not found"})
-          }
-          if (rows[0].userId !== userId) {
-            return yield* new CommentError({reason: "forbidden", message: "Not the comment owner"})
-          }
-        })
-
-      const infoFields = {
-        id: schema.comments.id,
-        postId: schema.comments.post_id,
-        userId: schema.comments.user_id,
-        parentId: schema.comments.parent_id,
-        quoteId: schema.comments.quote_id,
-        content: schema.comments.content,
-        floor: schema.comments.floor,
-        status: schema.comments.status,
-        voteScore: schema.comments.vote_score,
-        createdAt: schema.comments.createdAt,
-        updatedAt: schema.comments.updatedAt,
-      }
-
       return Comment.of({
         get: id =>
           Effect.gen(function* () {
-            const rows = yield* db(drizzle =>
-              drizzle
-                .select({
-                  ...infoFields,
-                  authorName: sql<string>`coalesce(${schema.user_profiles.display_name}, ${schema.users.name})`,
-                  authorAvatarUrl: schema.user_profiles.avatar_url,
-                })
-                .from(schema.comments)
-                .innerJoin(schema.users, eq(schema.comments.user_id, schema.users.id))
-                .leftJoin(
-                  schema.user_profiles,
-                  eq(schema.comments.user_id, schema.user_profiles.user_id)
-                )
-                .where(eq(schema.comments.id, id))
-                .limit(1)
+            const row = yield* db(d =>
+              d.query.comments.findFirst({where: {id}, with: {user: {with: {profile: true}}}})
             )
-            if (rows.length === 0) {
+            if (!row)
               return yield* new CommentError({reason: "not_found", message: "Comment not found"})
-            }
-            return rows[0]
+            return mapComment(row)
           }),
 
         list: (postId, opts) =>
           Effect.gen(function* () {
             const limit = opts?.limit ?? 20
-            const where = opts?.cursor
-              ? and(
-                  eq(schema.comments.post_id, postId),
-                  sql`${schema.comments.id} > ${opts.cursor}`
-                )
-              : eq(schema.comments.post_id, postId)
-
-            const rows = yield* db(drizzle =>
-              drizzle
-                .select({
-                  ...infoFields,
-                  authorName: sql<string>`coalesce(${schema.user_profiles.display_name}, ${schema.users.name})`,
-                  authorAvatarUrl: schema.user_profiles.avatar_url,
-                })
-                .from(schema.comments)
-                .innerJoin(schema.users, eq(schema.comments.user_id, schema.users.id))
-                .leftJoin(
-                  schema.user_profiles,
-                  eq(schema.comments.user_id, schema.user_profiles.user_id)
-                )
-                .where(where)
-                .orderBy(asc(schema.comments.floor))
-                .limit(limit + 1)
+            const rows = yield* db(d =>
+              d.query.comments.findMany({
+                where: {post_id: postId, ...(opts?.cursor ? {id: {gt: opts.cursor}} : {})},
+                with: {user: {with: {profile: true}}},
+                orderBy: {floor: "asc"},
+                limit: limit + 1,
+              })
             )
-
-            const hasMore = rows.length > limit
-            const data = hasMore ? rows.slice(0, limit) : rows
-            const cursor = hasMore ? data[data.length - 1].id : null
-
-            return {data, cursor}
+            return paginate(rows.map(mapComment), limit, r => r.id)
           }),
 
         create: (userId, data) =>
           Effect.gen(function* () {
-            // Check post exists and is not locked
-            const postRows = yield* db(drizzle =>
-              drizzle
-                .select({id: schema.posts.id, status: schema.posts.status})
-                .from(schema.posts)
-                .where(eq(schema.posts.id, data.postId))
-                .limit(1)
+            const post = yield* db(d =>
+              d.query.posts.findFirst({where: {id: data.postId}, columns: {id: true, status: true}})
             )
-            if (postRows.length === 0) {
+            if (!post)
               return yield* new CommentError({reason: "not_found", message: "Post not found"})
-            }
-            if (postRows[0].status === "locked") {
+            if (post.status === "locked") {
               return yield* new CommentError({reason: "post_locked", message: "Post is locked"})
             }
 
@@ -155,7 +117,7 @@ export class Comment extends ServiceMap.Service<Comment, CommentShape>()("eforum
                   parent_id: data.parentId,
                   quote_id: data.quoteId,
                   content: data.content,
-                  floor: sql`(SELECT coalesce(max(${schema.comments.floor}), 0) + 1 FROM ${schema.comments} WHERE ${schema.comments.post_id} = ${data.postId})`,
+                  floor: sql`(SELECT coalesce(max(${schema.comments.floor}), 0) + 1 FROM ${schema.comments} WHERE ${schema.comments.post_id} = ${parse(data.postId)})`,
                 })
                 .returning({id: schema.comments.id, floor: schema.comments.floor})
             )
@@ -173,7 +135,18 @@ export class Comment extends ServiceMap.Service<Comment, CommentShape>()("eforum
 
         update: (userId, id, content, opts) =>
           Effect.gen(function* () {
-            if (!opts?.bypassOwnership) yield* assertOwnership(userId, id)
+            if (!opts?.bypassOwnership) {
+              const comment = yield* db(d =>
+                d.query.comments.findFirst({where: {id}, columns: {id: true, user_id: true}})
+              )
+              if (!comment)
+                return yield* new CommentError({reason: "not_found", message: "Comment not found"})
+              if (comment.user_id !== userId)
+                return yield* new CommentError({
+                  reason: "forbidden",
+                  message: "Not the comment owner",
+                })
+            }
             yield* db(drizzle =>
               drizzle.update(schema.comments).set({content}).where(eq(schema.comments.id, id))
             )
@@ -181,7 +154,18 @@ export class Comment extends ServiceMap.Service<Comment, CommentShape>()("eforum
 
         remove: (userId, id, opts) =>
           Effect.gen(function* () {
-            if (!opts?.bypassOwnership) yield* assertOwnership(userId, id)
+            if (!opts?.bypassOwnership) {
+              const comment = yield* db(d =>
+                d.query.comments.findFirst({where: {id}, columns: {id: true, user_id: true}})
+              )
+              if (!comment)
+                return yield* new CommentError({reason: "not_found", message: "Comment not found"})
+              if (comment.user_id !== userId)
+                return yield* new CommentError({
+                  reason: "forbidden",
+                  message: "Not the comment owner",
+                })
+            }
             yield* db(drizzle =>
               drizzle
                 .update(schema.comments)

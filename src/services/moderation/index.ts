@@ -1,8 +1,10 @@
 import {Effect, Layer, ServiceMap} from "effect"
-import {and, desc, eq, lt, sql} from "drizzle-orm"
+import {eq} from "drizzle-orm"
 
 import type {ModerationAction, ReportTarget} from "../../enums"
+import {epochSeconds} from "../_"
 import {Database, DatabaseError, schema} from "../database"
+import {authorName, paginate} from "../database/helpers"
 import {ModerationError} from "./errors"
 import type {ReportInfo} from "./types"
 
@@ -61,71 +63,52 @@ export class Moderation extends ServiceMap.Service<Moderation, ModerationShape>(
         listReports: opts =>
           Effect.gen(function* () {
             const limit = opts?.limit ?? 20
-            const conditions: ReturnType<typeof eq>[] = []
-
-            if (opts?.status) {
-              conditions.push(eq(schema.reports.status, opts.status as any))
-            }
-            if (opts?.cursor) {
-              conditions.push(lt(schema.reports.createdAt, new Date(Number(opts.cursor))))
-            }
-
-            const where = conditions.length > 0 ? and(...conditions) : undefined
-
-            const rows = yield* db(drizzle =>
-              drizzle
-                .select({
-                  id: schema.reports.id,
-                  reporterId: schema.reports.reporter_id,
-                  reporterName: sql<string>`coalesce(${schema.user_profiles.display_name}, ${schema.users.name})`,
-                  target: schema.reports.target,
-                  targetId: schema.reports.target_id,
-                  reason: schema.reports.reason,
-                  status: schema.reports.status,
-                  resolvedBy: schema.reports.resolved_by,
-                  resolvedAt: schema.reports.resolved_at,
-                  createdAt: schema.reports.createdAt,
-                })
-                .from(schema.reports)
-                .innerJoin(schema.users, eq(schema.reports.reporter_id, schema.users.id))
-                .leftJoin(
-                  schema.user_profiles,
-                  eq(schema.reports.reporter_id, schema.user_profiles.user_id)
-                )
-                .where(where)
-                .orderBy(desc(schema.reports.createdAt))
-                .limit(limit + 1)
+            const rows = yield* db(d =>
+              d.query.reports.findMany({
+                where: {
+                  ...(opts?.status ? {status: opts.status as any} : {}),
+                  ...(opts?.cursor ? {createdAt: {lt: new Date(Number(opts.cursor))}} : {}),
+                },
+                with: {reporter: {with: {profile: true}}},
+                orderBy: {createdAt: "desc"},
+                limit: limit + 1,
+              })
             )
 
-            const hasMore = rows.length > limit
-            const data = hasMore ? rows.slice(0, limit) : rows
-            const cursor = hasMore ? String(data[data.length - 1].createdAt.getTime()) : null
+            const {data, cursor} = paginate(rows, limit, r => String(r.createdAt.getTime()))
 
             return {
-              data: data.map(r => ({...r, createdAt: r.createdAt.getTime()})) as ReportInfo[],
+              data: data.map(r => ({
+                id: r.id,
+                reporterId: r.reporter_id,
+                reporterName: authorName(r.reporter!),
+                target: r.target,
+                targetId: r.target_id,
+                reason: r.reason,
+                status: r.status,
+                resolvedBy: r.resolved_by,
+                resolvedAt: r.resolved_at,
+                createdAt: r.createdAt.getTime(),
+              })) as ReportInfo[],
               cursor,
             }
           }),
 
         resolveReport: (moderatorId, reportId, action) =>
           Effect.gen(function* () {
-            const rows = yield* db(drizzle =>
-              drizzle
-                .select({id: schema.reports.id, status: schema.reports.status})
-                .from(schema.reports)
-                .where(eq(schema.reports.id, reportId))
-                .limit(1)
+            const report = yield* db(d =>
+              d.query.reports.findFirst({where: {id: reportId}, columns: {id: true, status: true}})
             )
-            if (rows.length === 0) {
+            if (!report) {
               return yield* new ModerationError({reason: "not_found", message: "Report not found"})
             }
-            if (rows[0].status !== "pending") {
+            if (report.status !== "pending") {
               return yield* new ModerationError({
                 reason: "already_resolved",
                 message: "Report already resolved",
               })
             }
-            const now = Math.floor(Date.now() / 1000)
+            const now = yield* epochSeconds
             yield* db(drizzle =>
               drizzle
                 .update(schema.reports)

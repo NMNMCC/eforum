@@ -11,7 +11,7 @@ export type DrizzleSchema = typeof schema
 export type DrizzleRelations = typeof relations
 export type DrizzleDatabase = DrizzleD1Database<DrizzleSchema, DrizzleRelations>
 
-type DrizzleDatabaseEffect = <T>(
+export type DrizzleDatabaseEffect = <T>(
   fn: (db: DrizzleDatabase) => Promise<T>
 ) => Effect.Effect<T, DatabaseError>
 

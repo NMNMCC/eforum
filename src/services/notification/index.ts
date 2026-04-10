@@ -3,6 +3,7 @@ import {and, desc, eq, inArray, lt, sql} from "drizzle-orm"
 
 import type {NotificationType} from "../../enums"
 import {Database, DatabaseError, schema} from "../database"
+import {paginate} from "../database/helpers"
 import type {NotificationInfo} from "./types"
 
 export {NotificationError} from "./errors"
@@ -81,11 +82,10 @@ export class Notification extends ServiceMap.Service<Notification, NotificationS
                 .limit(limit + 1)
             )
 
-            const hasMore = rows.length > limit
-            const data = hasMore ? rows.slice(0, limit) : rows
-            const cursor = hasMore ? String(data[data.length - 1].createdAt) : null
-
-            return {data: data as NotificationInfo[], cursor}
+            return paginate(rows, limit, r => String(r.createdAt)) as {
+              data: NotificationInfo[]
+              cursor: string | null
+            }
           }),
 
         markRead: (userId, ids) =>
