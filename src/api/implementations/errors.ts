@@ -1,13 +1,13 @@
 import {Effect} from "effect"
 import {HttpApiError} from "effect/unstable/httpapi"
 
+import type {AclError} from "../../services/acl/errors"
 import type {CommentError} from "../../services/comment"
 import type {DatabaseError} from "../../services/database"
 import type {GuardError} from "../../services/guard"
 import type {ModerationError} from "../../services/moderation"
 import type {PostError} from "../../services/post"
 import type {ProfileError} from "../../services/profile"
-import type {RoleError} from "../../services/role"
 import type {SectionError} from "../../services/section"
 
 /** Common error handler for database-only endpoints — moves DB errors to the defect channel. */
@@ -62,14 +62,12 @@ export const moderationErrors = {
   DatabaseError: (_: DatabaseError) => Effect.die(_),
 } as const
 
-/** Error handler for role endpoints. */
-export const roleErrors = {
-  RoleError: (e: RoleError) =>
-    e.reason === "not_found"
-      ? Effect.fail(new HttpApiError.NotFound())
-      : e.reason === "forbidden"
-        ? Effect.fail(new HttpApiError.Forbidden())
-        : Effect.fail(new HttpApiError.BadRequest()),
+/** Error handler for ACL endpoints. */
+export const aclErrors = {
+  AclError: (e: AclError) =>
+    e.reason === "forbidden"
+      ? Effect.fail(new HttpApiError.Forbidden())
+      : Effect.fail(new HttpApiError.BadRequest()),
   DatabaseError: (_: DatabaseError) => Effect.die(_),
 } as const
 

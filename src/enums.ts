@@ -12,8 +12,11 @@ export type VoteTarget = typeof VoteTarget.Type
 export const VoteType = Schema.Literals(["up", "down"])
 export type VoteType = typeof VoteType.Type
 
-export const Role = Schema.Literals(["admin", "moderator", "user"])
-export type Role = typeof Role.Type
+export const AclSubjectType = Schema.Literals(["user", "group"])
+export type AclSubjectType = typeof AclSubjectType.Type
+
+export const AclRoleType = Schema.Literals(["s_", "m_", "a_", "u_"])
+export type AclRoleType = typeof AclRoleType.Type
 
 export const ReportStatus = Schema.Literals(["pending", "resolved", "dismissed"])
 export type ReportStatus = typeof ReportStatus.Type

@@ -8,7 +8,7 @@ export const relations = defineRelations(schema, r => ({
     accounts: r.many.accounts({from: r.users.id, to: r.accounts.userId}),
     profile: r.one.user_profiles({from: r.users.id, to: r.user_profiles.user_id}),
     ban: r.one.user_bans({from: r.users.id, to: r.user_bans.user_id}),
-    roles: r.many.user_roles({from: r.users.id, to: r.user_roles.user_id}),
+    groups: r.many.acl_user_groups({from: r.users.id, to: r.acl_user_groups.user_id}),
     posts: r.many.posts({from: r.users.id, to: r.posts.user_id}),
     comments: r.many.comments({from: r.users.id, to: r.comments.user_id}),
     votes: r.many.votes({from: r.users.id, to: r.votes.user_id}),
@@ -24,15 +24,33 @@ export const relations = defineRelations(schema, r => ({
   sessions: {user: r.one.users({from: r.sessions.userId, to: r.users.id})},
   accounts: {user: r.one.users({from: r.accounts.userId, to: r.users.id})},
   user_profiles: {user: r.one.users({from: r.user_profiles.user_id, to: r.users.id})},
-  user_roles: {
-    user: r.one.users({from: r.user_roles.user_id, to: r.users.id}),
-    section: r.one.sections({from: r.user_roles.section_id, to: r.sections.id}),
+  acl_groups: {
+    members: r.many.acl_user_groups({from: r.acl_groups.id, to: r.acl_user_groups.group_id}),
+    entries: r.many.acl_entries({from: r.acl_groups.id, to: r.acl_entries.subject_id}),
+  },
+  acl_user_groups: {
+    user: r.one.users({from: r.acl_user_groups.user_id, to: r.users.id}),
+    group: r.one.acl_groups({from: r.acl_user_groups.group_id, to: r.acl_groups.id}),
+  },
+  acl_roles: {
+    permissions: r.many.acl_role_permissions({
+      from: r.acl_roles.id,
+      to: r.acl_role_permissions.role_id,
+    }),
+    entries: r.many.acl_entries({from: r.acl_roles.id, to: r.acl_entries.role_id}),
+  },
+  acl_role_permissions: {
+    role: r.one.acl_roles({from: r.acl_role_permissions.role_id, to: r.acl_roles.id}),
+  },
+  acl_entries: {
+    role: r.one.acl_roles({from: r.acl_entries.role_id, to: r.acl_roles.id}),
+    section: r.one.sections({from: r.acl_entries.section_id, to: r.sections.id}),
   },
   sections: {
     parent: r.one.sections({from: r.sections.parent_id, to: r.sections.id, alias: "parent"}),
     children: r.many.sections({from: r.sections.id, to: r.sections.parent_id, alias: "parent"}),
     posts: r.many.posts({from: r.sections.id, to: r.posts.section_id}),
-    roles: r.many.user_roles({from: r.sections.id, to: r.user_roles.section_id}),
+    aclEntries: r.many.acl_entries({from: r.sections.id, to: r.acl_entries.section_id}),
   },
   posts: {
     user: r.one.users({from: r.posts.user_id, to: r.users.id}),

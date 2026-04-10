@@ -1,8 +1,8 @@
 import {Schema} from "effect"
 import {HttpApiEndpoint, HttpApiError, HttpApiGroup} from "effect/unstable/httpapi"
 
-import {ModerationAction, ReportStatus, ReportTarget, Role} from "../../../enums"
-import {AdminMiddleware} from "../middlewares/admin"
+import {AclSubjectType, ModerationAction, ReportStatus, ReportTarget} from "../../../enums"
+import {AuthMiddleware} from "../middlewares/auth"
 
 const ReportResponse = Schema.Struct({
   id: Schema.String,
@@ -21,7 +21,6 @@ const AdminUserResponse = Schema.Struct({
   id: Schema.String,
   username: Schema.String,
   displayName: Schema.NullOr(Schema.String),
-  role: Role,
   isBanned: Schema.Boolean,
   postCount: Schema.Number,
   commentCount: Schema.Number,
@@ -55,6 +54,24 @@ const AnnouncementResponse = Schema.Struct({
   authorId: Schema.String,
   authorName: Schema.String,
   createdAt: Schema.Number,
+})
+
+// ── ACL management schemas ──
+
+const AclGroupResponse = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  description: Schema.NullOr(Schema.String),
+  isSystem: Schema.Boolean,
+})
+
+const AclRoleResponse = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  description: Schema.NullOr(Schema.String),
+  roleType: Schema.String,
+  isSystem: Schema.Boolean,
+  permissions: Schema.Array(Schema.Struct({permission: Schema.String, setting: Schema.Number})),
 })
 
 export const AdminGroup = HttpApiGroup.make("Admin")
@@ -109,14 +126,109 @@ export const AdminGroup = HttpApiGroup.make("Admin")
       error: HttpApiError.Forbidden,
     })
   )
+  // ── ACL management ──
   .add(
-    HttpApiEndpoint.post("assignRole", "/users/:id/role", {
-      params: Schema.Struct({id: Schema.String}),
-      payload: Schema.Struct({role: Role, sectionId: Schema.optional(Schema.String)}),
+    HttpApiEndpoint.get("listGroups", "/acl/groups", {
+      success: Schema.Array(AclGroupResponse),
+      error: HttpApiError.Forbidden,
+    })
+  )
+  .add(
+    HttpApiEndpoint.post("createGroup", "/acl/groups", {
+      payload: Schema.Struct({
+        name: Schema.String.check(Schema.isMinLength(1)).check(Schema.isMaxLength(100)),
+        description: Schema.optional(Schema.String),
+      }),
+      success: Schema.Struct({id: Schema.String}),
+      error: HttpApiError.Forbidden,
+    })
+  )
+  .add(
+    HttpApiEndpoint.post("addGroupMember", "/acl/groups/:groupId/members", {
+      params: Schema.Struct({groupId: Schema.String}),
+      payload: Schema.Struct({userId: Schema.String}),
       success: Schema.Void,
       error: HttpApiError.Forbidden,
     })
   )
+  .add(
+    HttpApiEndpoint.delete("removeGroupMember", "/acl/groups/:groupId/members/:userId", {
+      params: Schema.Struct({groupId: Schema.String, userId: Schema.String}),
+      success: Schema.Void,
+      error: HttpApiError.Forbidden,
+    })
+  )
+  .add(
+    HttpApiEndpoint.get("listRoles", "/acl/roles", {
+      query: Schema.Struct({roleType: Schema.optional(Schema.String)}),
+      success: Schema.Array(AclRoleResponse),
+      error: HttpApiError.Forbidden,
+    })
+  )
+  .add(
+    HttpApiEndpoint.post("createRole", "/acl/roles", {
+      payload: Schema.Struct({
+        name: Schema.String.check(Schema.isMinLength(1)).check(Schema.isMaxLength(100)),
+        description: Schema.optional(Schema.String),
+        roleType: Schema.Literals(["s_", "m_", "a_", "u_"]),
+        permissions: Schema.Array(
+          Schema.Struct({permission: Schema.String, setting: Schema.Literals([1, -1])})
+        ),
+      }),
+      success: Schema.Struct({id: Schema.String}),
+      error: HttpApiError.Forbidden,
+    })
+  )
+  .add(
+    HttpApiEndpoint.post("assignAclRole", "/acl/entries/role", {
+      payload: Schema.Struct({
+        subjectType: AclSubjectType,
+        subjectId: Schema.String,
+        roleId: Schema.String,
+        sectionId: Schema.optional(Schema.String),
+      }),
+      success: Schema.Void,
+      error: HttpApiError.Forbidden,
+    })
+  )
+  .add(
+    HttpApiEndpoint.delete("revokeAclRole", "/acl/entries/role", {
+      payload: Schema.Struct({
+        subjectType: AclSubjectType,
+        subjectId: Schema.String,
+        roleId: Schema.String,
+        sectionId: Schema.optional(Schema.String),
+      }),
+      success: Schema.Void,
+      error: HttpApiError.Forbidden,
+    })
+  )
+  .add(
+    HttpApiEndpoint.post("grantPermission", "/acl/entries/permission", {
+      payload: Schema.Struct({
+        subjectType: AclSubjectType,
+        subjectId: Schema.String,
+        permission: Schema.String,
+        setting: Schema.Literals([1, -1]),
+        sectionId: Schema.optional(Schema.String),
+      }),
+      success: Schema.Void,
+      error: HttpApiError.Forbidden,
+    })
+  )
+  .add(
+    HttpApiEndpoint.delete("revokePermission", "/acl/entries/permission", {
+      payload: Schema.Struct({
+        subjectType: AclSubjectType,
+        subjectId: Schema.String,
+        permission: Schema.String,
+        sectionId: Schema.optional(Schema.String),
+      }),
+      success: Schema.Void,
+      error: HttpApiError.Forbidden,
+    })
+  )
+  // ── Existing admin endpoints ──
   .add(
     HttpApiEndpoint.get("getStats", "/stats", {
       success: StatsResponse,
@@ -191,4 +303,4 @@ export const AdminGroup = HttpApiGroup.make("Admin")
     })
   )
   .prefix("/api/admin")
-  .middleware(AdminMiddleware)
+  .middleware(AuthMiddleware)

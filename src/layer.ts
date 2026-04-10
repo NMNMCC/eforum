@@ -9,6 +9,9 @@ import {
 import {env} from "cloudflare:workers"
 
 import {Api} from "./api/implementations"
+import {Acl} from "./services/acl"
+import {AclGroup} from "./services/acl/group"
+import {AclRole} from "./services/acl/role"
 import {Attachment} from "./services/attachment"
 import {Audit} from "./services/audit"
 import {Auth} from "./services/auth"
@@ -24,7 +27,6 @@ import {Points} from "./services/points"
 import {Post} from "./services/post"
 import {Profile} from "./services/profile"
 import {RateLimit} from "./services/ratelimit"
-import {Role} from "./services/role"
 import {Search} from "./services/search"
 import {Section} from "./services/section"
 import {Stats} from "./services/stats"
@@ -57,10 +59,12 @@ const BaseLayer = Layer.mergeAll(
   Audit.layer,
   SiteConfig.layer,
   Profile.layer,
-  Role.layer,
+  Acl.layer,
+  AclRole.layer,
+  AclGroup.layer,
   Guard.layer,
   Ban.layer
-).pipe(Layer.provide(Role.layer), Layer.provide(Database.layer))
+).pipe(Layer.provide(Acl.layer), Layer.provide(Cache.layer), Layer.provide(Database.layer))
 
 const ContentLayer = Layer.mergeAll(
   Section.layer,

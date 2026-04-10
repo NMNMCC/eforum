@@ -1,7 +1,7 @@
 import {Effect, Layer, ServiceMap} from "effect"
 
+import {Acl, type Permission} from "../acl"
 import {DatabaseError} from "../database"
-import {Role} from "../role"
 import {GuardError} from "./errors"
 
 export {GuardError} from "./errors"
@@ -24,57 +24,88 @@ interface GuardShape {
     action: "pin" | "lock" | "unlock" | "unpin",
     sectionId: string
   ) => Effect.Effect<void, GuardError | DatabaseError>
+  readonly requirePermission: (
+    userId: string,
+    permission: Permission,
+    sectionId?: string
+  ) => Effect.Effect<void, GuardError | DatabaseError>
+}
+
+const modActionMap: Record<string, Permission> = {
+  pin: "m_pin",
+  unpin: "m_pin",
+  lock: "m_lock",
+  unlock: "m_lock",
 }
 
 export class Guard extends ServiceMap.Service<Guard, GuardShape>()("eforum/Guard") {
   public static readonly layer = Layer.effect(
     Guard,
     Effect.gen(function* () {
-      const role = yield* Role
+      const acl = yield* Acl
 
       return Guard.of({
         requireAdmin: userId =>
-          Effect.gen(function* () {
-            const isAdmin = yield* role.check(userId, "admin")
-            if (!isAdmin) {
-              return yield* new GuardError({reason: "forbidden", message: "Admin access required"})
-            }
-          }),
+          acl
+            .require(userId, "a_board")
+            .pipe(
+              Effect.mapError(
+                () => new GuardError({reason: "forbidden", message: "Admin access required"})
+              )
+            ),
 
         requireAdminOrMod: (userId, sectionId) =>
-          Effect.gen(function* () {
-            const allowed = yield* role.isAdminOrMod(userId, sectionId)
-            if (!allowed) {
-              return yield* new GuardError({
-                reason: "forbidden",
-                message: "Admin or moderator access required",
-              })
-            }
-          }),
+          acl
+            .requireAny(userId, ["a_board", "m_edit"], sectionId)
+            .pipe(
+              Effect.mapError(
+                () =>
+                  new GuardError({
+                    reason: "forbidden",
+                    message: "Admin or moderator access required",
+                  })
+              )
+            ),
 
-        authorizeContent: (userId, _resource, _action, ownerId, sectionId) =>
+        authorizeContent: (userId, _resource, action, ownerId, sectionId) =>
           Effect.gen(function* () {
             if (userId === ownerId) return {isPrivileged: false}
-            const allowed = yield* role.isAdminOrMod(userId, sectionId)
-            if (!allowed) {
+            // Non-owner: need moderator edit permission
+            const canModEdit = yield* acl.check(
+              userId,
+              action === "remove" ? "m_delete" : "m_edit",
+              sectionId
+            )
+            if (!canModEdit)
               return yield* new GuardError({
                 reason: "forbidden",
                 message: "Not authorized to modify this content",
               })
-            }
             return {isPrivileged: true}
           }),
 
-        requireModerationAction: (userId, _action, sectionId) =>
-          Effect.gen(function* () {
-            const allowed = yield* role.isAdminOrMod(userId, sectionId)
-            if (!allowed) {
-              return yield* new GuardError({
-                reason: "forbidden",
-                message: "Moderation privileges required",
-              })
-            }
-          }),
+        requireModerationAction: (userId, action, sectionId) =>
+          acl
+            .require(userId, modActionMap[action] ?? "m_edit", sectionId)
+            .pipe(
+              Effect.mapError(
+                () =>
+                  new GuardError({reason: "forbidden", message: "Moderation privileges required"})
+              )
+            ),
+
+        requirePermission: (userId, permission, sectionId) =>
+          acl
+            .require(userId, permission, sectionId)
+            .pipe(
+              Effect.mapError(
+                () =>
+                  new GuardError({
+                    reason: "forbidden",
+                    message: `Missing permission: ${permission}`,
+                  })
+              )
+            ),
       })
     })
   )

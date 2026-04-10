@@ -3,6 +3,8 @@ import {index, integer, primaryKey, sqliteTable, text, uniqueIndex} from "drizzl
 import {v7} from "uuid"
 
 import {
+  AclRoleType,
+  AclSubjectType,
   CommentStatus,
   ModerationAction,
   NotificationType,
@@ -10,7 +12,6 @@ import {
   PostStatus,
   ReportStatus,
   ReportTarget,
-  Role,
   VoteTarget,
   VoteType,
 } from "../../../enums"
@@ -19,6 +20,8 @@ import {users} from "./auth"
 
 export * from "./auth"
 export {
+  AclRoleType,
+  AclSubjectType,
   CommentStatus,
   ModerationAction,
   NotificationType,
@@ -26,7 +29,6 @@ export {
   PostStatus,
   ReportStatus,
   ReportTarget,
-  Role,
   VoteTarget,
   VoteType,
 }
@@ -55,18 +57,81 @@ export const user_profiles = sqliteTable("user_profiles", {
   ...audition,
 })
 
-export const user_roles = sqliteTable(
-  "user_roles",
+// ── ACL tables ──
+
+export const acl_groups = sqliteTable("acl_groups", {
+  id: uuid().primaryKey().$default(v7),
+  name: text().notNull().unique(),
+  description: text(),
+  is_system: integer({mode: "boolean"}).notNull().default(false),
+  sort_order: integer().notNull().default(0),
+  ...audition,
+})
+
+export const acl_user_groups = sqliteTable(
+  "acl_user_groups",
   {
-    id: uuid().primaryKey().$default(v7),
     user_id: text()
       .notNull()
       .references(() => users.id, {onDelete: "cascade"}),
-    role: text({enum: Role.literals}).notNull(),
-    section_id: uuid().references(() => sections.id),
+    group_id: uuid()
+      .notNull()
+      .references(() => acl_groups.id, {onDelete: "cascade"}),
     ...audition,
   },
-  t => [uniqueIndex("user_roles_user_role_section_idx").on(t.user_id, t.role, t.section_id)]
+  t => [primaryKey({columns: [t.user_id, t.group_id]})]
+)
+
+export const acl_roles = sqliteTable("acl_roles", {
+  id: uuid().primaryKey().$default(v7),
+  name: text().notNull().unique(),
+  description: text(),
+  role_type: text({enum: AclRoleType.literals}).notNull(),
+  is_system: integer({mode: "boolean"}).notNull().default(false),
+  sort_order: integer().notNull().default(0),
+  ...audition,
+})
+
+export const acl_role_permissions = sqliteTable(
+  "acl_role_permissions",
+  {
+    role_id: uuid()
+      .notNull()
+      .references(() => acl_roles.id, {onDelete: "cascade"}),
+    permission: text().notNull(),
+    setting: integer().notNull(), // 1 = ALLOW, -1 = NEVER
+  },
+  t => [primaryKey({columns: [t.role_id, t.permission]})]
+)
+
+export const acl_entries = sqliteTable(
+  "acl_entries",
+  {
+    id: uuid().primaryKey().$default(v7),
+    subject_type: text({enum: AclSubjectType.literals}).notNull(),
+    subject_id: text().notNull(),
+    section_id: uuid().references(() => sections.id),
+    role_id: uuid().references(() => acl_roles.id, {onDelete: "cascade"}),
+    permission: text(),
+    setting: integer(), // 1 = ALLOW, -1 = NEVER
+    ...audition,
+  },
+  t => [
+    index("acl_entries_subject_idx").on(t.subject_type, t.subject_id),
+    index("acl_entries_section_idx").on(t.section_id),
+    uniqueIndex("acl_entries_role_unique_idx").on(
+      t.subject_type,
+      t.subject_id,
+      t.section_id,
+      t.role_id
+    ),
+    uniqueIndex("acl_entries_perm_unique_idx").on(
+      t.subject_type,
+      t.subject_id,
+      t.section_id,
+      t.permission
+    ),
+  ]
 )
 
 export const sections = sqliteTable(
