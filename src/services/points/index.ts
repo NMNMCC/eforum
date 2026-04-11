@@ -1,15 +1,9 @@
-import {Effect, Layer, ServiceMap} from "effect"
+import {Array, Data, Effect, Layer, Option, Schema, ServiceMap} from "effect"
 import {and, desc, eq, lt, sql} from "drizzle-orm"
 
 import type {PointAction} from "../../enums"
 import {Database, DatabaseError, schema} from "../database"
 import {paginate} from "../database/helpers"
-import {PointsError} from "./errors"
-import {computeLevel} from "./helpers"
-import type {BadgeInfo, PointBalance, PointTransaction} from "./types"
-
-export {PointsError} from "./errors"
-export type {BadgeInfo, PointBalance, PointTransaction} from "./types"
 
 interface PointsShape {
   readonly award: (
@@ -80,7 +74,10 @@ export class Points extends ServiceMap.Service<Points, PointsShape>()("eforum/Po
                 .where(eq(schema.user_points.user_id, userId))
                 .limit(1)
             )
-            const current = rows.length > 0 ? rows[0].totalPoints : 0
+            const current = Array.head(rows).pipe(
+              Option.map(r => r.totalPoints),
+              Option.getOrElse(() => 0)
+            )
             if (current < points) {
               return yield* new PointsError({
                 reason: "insufficient",
@@ -105,8 +102,12 @@ export class Points extends ServiceMap.Service<Points, PointsShape>()("eforum/Po
           db(d => d.query.user_points.findFirst({where: {user_id: userId}})).pipe(
             Effect.map(row =>
               row
-                ? {userId: row.user_id, totalPoints: row.total_points, level: row.level}
-                : {userId, totalPoints: 0, level: 1}
+                ? new PointBalance({
+                    userId: row.user_id,
+                    totalPoints: row.total_points,
+                    level: row.level,
+                  })
+                : new PointBalance({userId, totalPoints: 0, level: 1})
             )
           ),
 
@@ -134,10 +135,11 @@ export class Points extends ServiceMap.Service<Points, PointsShape>()("eforum/Po
                 .limit(limit + 1)
             )
 
-            return paginate(rows, limit, r => String(r.createdAt)) as {
-              data: PointTransaction[]
-              cursor: string | null
-            }
+            return paginate(
+              rows.map(r => new PointTransaction(r)),
+              limit,
+              r => String(r.createdAt)
+            )
           }),
 
         awardBadge: (userId, badgeId) =>
@@ -166,13 +168,16 @@ export class Points extends ServiceMap.Service<Points, PointsShape>()("eforum/Po
             d.query.user_badges.findMany({where: {user_id: userId}, with: {badge: true}})
           ).pipe(
             Effect.map(rows =>
-              rows.map(r => ({
-                id: r.badge!.id,
-                name: r.badge!.name,
-                description: r.badge!.description,
-                icon: r.badge!.icon,
-                awardedAt: r.awarded_at,
-              }))
+              rows.map(
+                r =>
+                  new BadgeInfo({
+                    id: r.badge!.id,
+                    name: r.badge!.name,
+                    description: r.badge!.description,
+                    icon: r.badge!.icon,
+                    awardedAt: r.awarded_at,
+                  })
+              )
             )
           ),
 
@@ -186,8 +191,37 @@ export class Points extends ServiceMap.Service<Points, PointsShape>()("eforum/Po
                 icon: schema.badges.icon,
               })
               .from(schema.badges)
-          ),
+          ).pipe(Effect.map(rows => rows.map(r => new BadgeInfo(r)))),
       })
     })
   )
 }
+
+export class PointBalance extends Data.Class<{
+  readonly userId: string
+  readonly totalPoints: number
+  readonly level: number
+}> {}
+
+export class PointTransaction extends Data.Class<{
+  readonly id: string
+  readonly action: PointAction
+  readonly points: number
+  readonly referenceId: string | null
+  readonly createdAt: number
+}> {}
+
+export class BadgeInfo extends Data.Class<{
+  readonly id: string
+  readonly name: string
+  readonly description: string | null
+  readonly icon: string | null
+  readonly awardedAt?: number
+}> {}
+
+const computeLevel = (totalPoints: number) => Math.floor(Math.sqrt(totalPoints / 100)) + 1
+
+export class PointsError extends Schema.TaggedErrorClass<PointsError>()("PointsError", {
+  reason: Schema.Literals(["insufficient", "badge_not_found", "already_awarded"]),
+  message: Schema.String,
+}) {}

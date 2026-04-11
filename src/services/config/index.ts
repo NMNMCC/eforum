@@ -1,4 +1,4 @@
-import {Effect, Layer, ServiceMap} from "effect"
+import {Array, Effect, Layer, Option, ServiceMap} from "effect"
 import {eq} from "drizzle-orm"
 
 import {Database, DatabaseError, schema} from "../database"
@@ -25,7 +25,14 @@ export class SiteConfig extends ServiceMap.Service<SiteConfig, SiteConfigShape>(
               .from(schema.site_config)
               .where(eq(schema.site_config.key, key))
               .limit(1)
-          ).pipe(Effect.map(rows => (rows.length > 0 ? rows[0].value : null))),
+          ).pipe(
+            Effect.map(rows =>
+              Array.head(rows).pipe(
+                Option.map(r => r.value),
+                Option.getOrNull
+              )
+            )
+          ),
 
         set: (key, value) =>
           db(drizzle =>

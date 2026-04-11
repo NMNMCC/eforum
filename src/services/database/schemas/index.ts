@@ -5,6 +5,8 @@ import {v7} from "uuid"
 import {
   AclRoleType,
   AclSubjectType,
+  AttachmentCategory,
+  AttachmentTarget,
   CommentStatus,
   ModerationAction,
   NotificationType,
@@ -22,6 +24,8 @@ export * from "./auth"
 export {
   AclRoleType,
   AclSubjectType,
+  AttachmentCategory,
+  AttachmentTarget,
   CommentStatus,
   ModerationAction,
   NotificationType,
@@ -207,18 +211,57 @@ export const link_post_tag = sqliteTable(
   t => [primaryKey({columns: [t.post_id, t.tag_id]})]
 )
 
-export const attachments = sqliteTable("attachments", {
+export const extension_groups = sqliteTable("extension_groups", {
   id: uuid().primaryKey().$default(v7),
-  user_id: text()
-    .notNull()
-    .references(() => users.id, {onDelete: "cascade"}),
-  post_id: uuid().references(() => posts.id),
-  filename: text().notNull(),
-  content_type: text().notNull(),
-  size: integer().notNull(),
-  r2_key: text().notNull(),
+  name: text().notNull().unique(),
+  category: text({enum: AttachmentCategory.literals}).notNull().default("none"),
+  allow_group: integer({mode: "boolean"}).notNull().default(true),
+  max_filesize: integer().notNull().default(0),
   ...audition,
 })
+
+export const extensions = sqliteTable(
+  "extensions",
+  {
+    id: uuid().primaryKey().$default(v7),
+    group_id: uuid()
+      .notNull()
+      .references(() => extension_groups.id, {onDelete: "cascade"}),
+    extension: text().notNull(),
+  },
+  t => [
+    uniqueIndex("extensions_ext_unique_idx").on(t.extension),
+    index("extensions_group_idx").on(t.group_id),
+  ]
+)
+
+export const attachments = sqliteTable(
+  "attachments",
+  {
+    id: uuid().primaryKey().$default(v7),
+    user_id: text()
+      .notNull()
+      .references(() => users.id, {onDelete: "cascade"}),
+    target: text({enum: AttachmentTarget.literals}),
+    target_id: uuid(),
+    filename: text().notNull(),
+    extension: text().notNull(),
+    content_type: text().notNull(),
+    size: integer().notNull(),
+    key: text().notNull(),
+    group_id: uuid().references(() => extension_groups.id, {onDelete: "set null"}),
+    is_orphan: integer({mode: "boolean"}).notNull().default(true),
+    download_count: integer().notNull().default(0),
+    has_thumbnail: integer({mode: "boolean"}).notNull().default(false),
+    thumbnail_key: text(),
+    ...audition,
+  },
+  t => [
+    index("attachments_target_idx").on(t.target, t.target_id),
+    index("attachments_user_created_idx").on(t.user_id, t.createdAt),
+    index("attachments_orphan_created_idx").on(t.is_orphan, t.createdAt),
+  ]
+)
 
 export const comments = sqliteTable(
   "comments",

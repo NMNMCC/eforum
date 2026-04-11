@@ -1,12 +1,8 @@
-import {Effect, Layer, ServiceMap} from "effect"
-import {and, eq, inArray} from "drizzle-orm"
+import {Array, Effect, Layer, Option, Schema, ServiceMap} from "effect"
+import {and, eq, inArray, sql} from "drizzle-orm"
 
 import type {VoteTarget, VoteType} from "../../enums"
-import {Database, DatabaseError, schema} from "../database"
-import {VoteError} from "./errors"
-import {adjustScore, targetTable} from "./helpers"
-
-export {VoteError} from "./errors"
+import {Database, DatabaseError, type DrizzleDatabaseEffect, schema} from "../database"
 
 interface VoteShape {
   readonly cast: (
@@ -36,15 +32,18 @@ export class Vote extends ServiceMap.Service<Vote, VoteShape>()("eforum/Vote") {
       return Vote.of({
         cast: (userId, target, targetId, type) =>
           Effect.gen(function* () {
-            // Dynamic table dispatch — stays as select().from()
             const t = targetTable[target]
             const rows = yield* db(drizzle =>
               drizzle.select({userId: t.userId}).from(t.table).where(eq(t.id, targetId)).limit(1)
             )
-            if (rows.length === 0) {
-              return yield* new VoteError({reason: "not_found", message: "Target not found"})
-            }
-            if (rows[0].userId === userId) {
+            const owner = yield* Array.head(rows).pipe(
+              Option.match({
+                onNone: () =>
+                  Effect.fail(new VoteError({reason: "not_found", message: "Target not found"})),
+                onSome: Effect.succeed,
+              })
+            )
+            if (owner.userId === userId) {
               return yield* new VoteError({
                 reason: "self_vote",
                 message: "Cannot vote on own content",
@@ -119,3 +118,38 @@ export class Vote extends ServiceMap.Service<Vote, VoteShape>()("eforum/Vote") {
     })
   )
 }
+
+const targetTable = {
+  post: {
+    table: schema.posts,
+    score: schema.posts.vote_score,
+    id: schema.posts.id,
+    userId: schema.posts.user_id,
+  },
+  comment: {
+    table: schema.comments,
+    score: schema.comments.vote_score,
+    id: schema.comments.id,
+    userId: schema.comments.user_id,
+  },
+} as const
+
+const adjustScore = (
+  db: DrizzleDatabaseEffect,
+  target: VoteTarget,
+  targetId: string,
+  delta: number
+) => {
+  const t = targetTable[target]
+  return db(drizzle =>
+    drizzle
+      .update(t.table)
+      .set({vote_score: sql`${t.score} + ${delta}`})
+      .where(eq(t.id, targetId))
+  ).pipe(Effect.asVoid)
+}
+
+export class VoteError extends Schema.TaggedErrorClass<VoteError>()("VoteError", {
+  reason: Schema.Literals(["already_voted", "not_found", "self_vote"]),
+  message: Schema.String,
+}) {}

@@ -1,4 +1,4 @@
-import {Effect, Layer, ServiceMap} from "effect"
+import {Array, Effect, Layer, Option, ServiceMap} from "effect"
 import {eq} from "drizzle-orm"
 
 import {Database, DatabaseError, schema} from "../database"
@@ -42,13 +42,14 @@ export class Tag extends ServiceMap.Service<Tag, TagShape>()("eforum/Tag") {
                 .where(eq(schema.tags.name, name))
                 .limit(1)
             )
-            if (existing.length > 0) {
-              return {id: existing[0].id}
+            const found = Array.head(existing)
+            if (Option.isSome(found)) {
+              return {id: found.value.id}
             }
             const rows = yield* db(drizzle =>
               drizzle.insert(schema.tags).values({name}).returning({id: schema.tags.id})
             )
-            return {id: rows[0].id}
+            return {id: Array.head(rows).pipe(Option.getOrThrow).id}
           }),
 
         syncPostTags: (postId, tagIds) =>

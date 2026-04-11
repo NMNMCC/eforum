@@ -1,12 +1,7 @@
-import {Effect, Layer, ServiceMap} from "effect"
+import {Array, Data, Effect, Layer, Option, Schema, ServiceMap} from "effect"
 import {eq} from "drizzle-orm"
 
 import {Database, DatabaseError, schema} from "../database"
-import {ProfileError} from "./errors"
-import type {ProfileInfo} from "./types"
-
-export {ProfileError} from "./errors"
-export type {ProfileInfo} from "./types"
 
 interface ProfileShape {
   readonly get: (userId: string) => Effect.Effect<ProfileInfo, ProfileError | DatabaseError>
@@ -39,10 +34,15 @@ export class Profile extends ServiceMap.Service<Profile, ProfileShape>()("eforum
                 .where(eq(schema.user_profiles.user_id, userId))
                 .limit(1)
             )
-            if (rows.length === 0) {
-              return yield* new ProfileError({reason: "not_found", message: "Profile not found"})
-            }
-            return rows[0]
+            return yield* Array.head(rows).pipe(
+              Option.match({
+                onNone: () =>
+                  Effect.fail(
+                    new ProfileError({reason: "not_found", message: "Profile not found"})
+                  ),
+                onSome: row => Effect.succeed(new ProfileInfo(row)),
+              })
+            )
           }),
 
         update: (userId, updates) =>
@@ -73,13 +73,33 @@ export class Profile extends ServiceMap.Service<Profile, ProfileShape>()("eforum
                 .where(eq(schema.user_profiles.user_id, userId))
                 .limit(1)
             )
-            if (rows.length > 0) {
-              return rows[0]
+            const found = Array.head(rows)
+            if (Option.isSome(found)) {
+              return new ProfileInfo(found.value)
             }
             yield* db(drizzle => drizzle.insert(schema.user_profiles).values({user_id: userId}))
-            return {userId, displayName: null, avatarUrl: null, bio: null, signature: null}
+            return new ProfileInfo({
+              userId,
+              displayName: null,
+              avatarUrl: null,
+              bio: null,
+              signature: null,
+            })
           }),
       })
     })
   )
 }
+
+export class ProfileInfo extends Data.Class<{
+  readonly userId: string
+  readonly displayName: string | null
+  readonly avatarUrl: string | null
+  readonly bio: string | null
+  readonly signature: string | null
+}> {}
+
+export class ProfileError extends Schema.TaggedErrorClass<ProfileError>()("ProfileError", {
+  reason: Schema.Literals(["not_found"]),
+  message: Schema.String,
+}) {}

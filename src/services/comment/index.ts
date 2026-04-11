@@ -1,46 +1,10 @@
-import {Effect, Layer, ServiceMap} from "effect"
+import {Array, Data, Effect, Layer, Option, Schema, ServiceMap} from "effect"
 import {eq, sql} from "drizzle-orm"
 import {parse} from "uuid"
 
+import type {CommentStatus} from "../../enums"
 import {Database, DatabaseError, schema} from "../database"
 import {authorName, paginate} from "../database/helpers"
-import {CommentError} from "./errors"
-import type {CommentInfo} from "./types"
-
-export {CommentError} from "./errors"
-export type {CommentInfo} from "./types"
-
-const mapComment = (r: {
-  id: string
-  post_id: string
-  user_id: string
-  parent_id: string | null
-  quote_id: string | null
-  content: string
-  floor: number
-  status: string
-  vote_score: number
-  createdAt: Date
-  updatedAt: Date
-  user: {
-    name: string
-    profile: {display_name: string | null; avatar_url: string | null} | null
-  } | null
-}): CommentInfo => ({
-  id: r.id,
-  postId: r.post_id,
-  userId: r.user_id,
-  parentId: r.parent_id,
-  quoteId: r.quote_id,
-  content: r.content,
-  floor: r.floor,
-  status: r.status as CommentInfo["status"],
-  voteScore: r.vote_score,
-  createdAt: r.createdAt,
-  updatedAt: r.updatedAt,
-  authorName: authorName(r.user!),
-  authorAvatarUrl: r.user?.profile?.avatar_url ?? null,
-})
 
 interface CommentShape {
   readonly get: (id: string) => Effect.Effect<CommentInfo, CommentError | DatabaseError>
@@ -107,7 +71,6 @@ export class Comment extends ServiceMap.Service<Comment, CommentShape>()("eforum
               return yield* new CommentError({reason: "post_locked", message: "Post is locked"})
             }
 
-            // Insert comment with atomic floor calculation
             const rows = yield* db(drizzle =>
               drizzle
                 .insert(schema.comments)
@@ -122,7 +85,6 @@ export class Comment extends ServiceMap.Service<Comment, CommentShape>()("eforum
                 .returning({id: schema.comments.id, floor: schema.comments.floor})
             )
 
-            // Increment post comment_count
             yield* db(drizzle =>
               drizzle
                 .update(schema.posts)
@@ -130,7 +92,8 @@ export class Comment extends ServiceMap.Service<Comment, CommentShape>()("eforum
                 .where(eq(schema.posts.id, data.postId))
             )
 
-            return {id: rows[0].id, floor: rows[0].floor}
+            const first = Array.head(rows).pipe(Option.getOrThrow)
+            return {id: first.id, floor: first.floor}
           }),
 
         update: (userId, id, content, opts) =>
@@ -177,3 +140,57 @@ export class Comment extends ServiceMap.Service<Comment, CommentShape>()("eforum
     })
   )
 }
+
+export class CommentInfo extends Data.Class<{
+  readonly id: string
+  readonly postId: string
+  readonly userId: string
+  readonly parentId: string | null
+  readonly quoteId: string | null
+  readonly content: string
+  readonly floor: number
+  readonly status: CommentStatus
+  readonly voteScore: number
+  readonly createdAt: Date
+  readonly updatedAt: Date
+  readonly authorName: string
+  readonly authorAvatarUrl: string | null
+}> {}
+
+const mapComment = (r: {
+  id: string
+  post_id: string
+  user_id: string
+  parent_id: string | null
+  quote_id: string | null
+  content: string
+  floor: number
+  status: string
+  vote_score: number
+  createdAt: Date
+  updatedAt: Date
+  user: {
+    name: string
+    profile: {display_name: string | null; avatar_url: string | null} | null
+  } | null
+}): CommentInfo =>
+  new CommentInfo({
+    id: r.id,
+    postId: r.post_id,
+    userId: r.user_id,
+    parentId: r.parent_id,
+    quoteId: r.quote_id,
+    content: r.content,
+    floor: r.floor,
+    status: r.status as CommentInfo["status"],
+    voteScore: r.vote_score,
+    createdAt: r.createdAt,
+    updatedAt: r.updatedAt,
+    authorName: authorName(r.user!),
+    authorAvatarUrl: r.user?.profile?.avatar_url ?? null,
+  })
+
+export class CommentError extends Schema.TaggedErrorClass<CommentError>()("CommentError", {
+  reason: Schema.Literals(["not_found", "forbidden", "post_locked"]),
+  message: Schema.String,
+}) {}

@@ -1,7 +1,8 @@
 import {Effect} from "effect"
 import {HttpApiError} from "effect/unstable/httpapi"
 
-import type {AclError} from "../../services/acl/errors"
+import type {AttachmentError} from "../../services/attachment"
+import type {AclError} from "../../services/acl"
 import type {CommentError} from "../../services/comment"
 import type {DatabaseError} from "../../services/database"
 import type {GuardError} from "../../services/guard"
@@ -68,6 +69,17 @@ export const aclErrors = {
     e.reason === "forbidden"
       ? Effect.fail(new HttpApiError.Forbidden())
       : Effect.fail(new HttpApiError.BadRequest()),
+  DatabaseError: (_: DatabaseError) => Effect.die(_),
+} as const
+
+/** Error handler for attachment endpoints. */
+export const attachmentErrors = {
+  AttachmentError: (e: AttachmentError) =>
+    e.reason === "not_found"
+      ? Effect.fail(new HttpApiError.NotFound())
+      : e.reason === "forbidden"
+        ? Effect.fail(new HttpApiError.Forbidden())
+        : Effect.fail(new HttpApiError.BadRequest()),
   DatabaseError: (_: DatabaseError) => Effect.die(_),
 } as const
 

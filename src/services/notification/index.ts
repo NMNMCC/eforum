@@ -1,13 +1,9 @@
-import {Effect, Layer, ServiceMap} from "effect"
+import {Array, Data, Effect, Layer, Option, Schema, ServiceMap} from "effect"
 import {and, desc, eq, inArray, lt, sql} from "drizzle-orm"
 
 import type {NotificationType} from "../../enums"
 import {Database, DatabaseError, schema} from "../database"
 import {paginate} from "../database/helpers"
-import type {NotificationInfo} from "./types"
-
-export {NotificationError} from "./errors"
-export type {NotificationInfo} from "./types"
 
 interface NotificationShape {
   readonly send: (
@@ -82,10 +78,11 @@ export class Notification extends ServiceMap.Service<Notification, NotificationS
                 .limit(limit + 1)
             )
 
-            return paginate(rows, limit, r => String(r.createdAt)) as {
-              data: NotificationInfo[]
-              cursor: string | null
-            }
+            return paginate(
+              rows.map(r => new NotificationInfo(r)),
+              limit,
+              r => String(r.createdAt)
+            )
           }),
 
         markRead: (userId, ids) =>
@@ -124,9 +121,25 @@ export class Notification extends ServiceMap.Service<Notification, NotificationS
                   )
                 )
             )
-            return rows[0].count
+            return Array.head(rows).pipe(Option.getOrThrow).count
           }),
       })
     })
   )
 }
+
+export class NotificationInfo extends Data.Class<{
+  readonly id: string
+  readonly type: NotificationType
+  readonly actorId: string | null
+  readonly target: string | null
+  readonly targetId: string | null
+  readonly content: string
+  readonly isRead: boolean
+  readonly createdAt: number
+}> {}
+
+export class NotificationError extends Schema.TaggedErrorClass<NotificationError>()(
+  "NotificationError",
+  {reason: Schema.Literals(["not_found"]), message: Schema.String}
+) {}

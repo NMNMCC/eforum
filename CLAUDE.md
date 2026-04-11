@@ -12,10 +12,12 @@ Forum system built on Cloudflare Workers + Effect v4 + Drizzle ORM.
 ## Key patterns
 
 - Services use `ServiceMap.Service<X, Shape>()("eforum/X")` with `static readonly layer`
+- Each service is a single `index.ts` ordered: ServiceShape → Service → Data → Helpers → Errors
 - Errors use `Schema.TaggedErrorClass` with reason literals
 - HttpApi splits interfaces (schemas) from implementations (handlers)
 - Layer composition flows bottom-up: Config → Infra → Domain → API
 - Database queries wrapped in Effect via `db(drizzle => ...)` pattern
+- Use `Array.head` / `Array.last` from Effect instead of `[0]` indexing for type safety
 
 ## Commands
 

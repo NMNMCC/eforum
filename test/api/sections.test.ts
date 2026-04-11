@@ -1,7 +1,7 @@
 import {SELF} from "cloudflare:test"
 import {describe, expect, it} from "vitest"
 
-import {ACL_ALLOW} from "../../src/services/acl/permissions"
+import {ACL_ALLOW} from "../../src/services/acl"
 import {authFetch, seedAclEntry, seedSection, signUp} from "../helpers"
 
 describe("Section API", () => {

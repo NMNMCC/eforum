@@ -1,15 +1,10 @@
-import {Effect, Layer, ServiceMap} from "effect"
+import {Array, Data, Effect, Layer, Option, Result, Schema, ServiceMap} from "effect"
 import {eq} from "drizzle-orm"
 
-import type {ModerationAction, ReportTarget} from "../../enums"
+import type {ModerationAction, ReportStatus, ReportTarget} from "../../enums"
 import {epochSeconds} from "../_"
 import {Database, DatabaseError, schema} from "../database"
 import {authorName, paginate} from "../database/helpers"
-import {ModerationError} from "./errors"
-import type {ReportInfo} from "./types"
-
-export {ModerationError} from "./errors"
-export type {ReportInfo} from "./types"
 
 interface ModerationShape {
   readonly report: (
@@ -57,7 +52,7 @@ export class Moderation extends ServiceMap.Service<Moderation, ModerationShape>(
                 })
                 .returning({id: schema.reports.id})
             )
-            return {id: rows[0].id}
+            return {id: Array.head(rows).pipe(Option.getOrThrow).id}
           }),
 
         listReports: opts =>
@@ -78,18 +73,21 @@ export class Moderation extends ServiceMap.Service<Moderation, ModerationShape>(
             const {data, cursor} = paginate(rows, limit, r => String(r.createdAt.getTime()))
 
             return {
-              data: data.map(r => ({
-                id: r.id,
-                reporterId: r.reporter_id,
-                reporterName: authorName(r.reporter!),
-                target: r.target,
-                targetId: r.target_id,
-                reason: r.reason,
-                status: r.status,
-                resolvedBy: r.resolved_by,
-                resolvedAt: r.resolved_at,
-                createdAt: r.createdAt.getTime(),
-              })) as ReportInfo[],
+              data: data.map(
+                r =>
+                  new ReportInfo({
+                    id: r.id,
+                    reporterId: r.reporter_id,
+                    reporterName: authorName(r.reporter!),
+                    target: r.target,
+                    targetId: r.target_id,
+                    reason: r.reason,
+                    status: r.status,
+                    resolvedBy: r.resolved_by,
+                    resolvedAt: r.resolved_at,
+                    createdAt: r.createdAt.getTime(),
+                  })
+              ),
               cursor,
             }
           }),
@@ -123,7 +121,9 @@ export class Moderation extends ServiceMap.Service<Moderation, ModerationShape>(
               drizzle.select({word: schema.banned_words.word}).from(schema.banned_words)
             )
             const lower = text.toLowerCase()
-            const matches = words.filter(w => lower.includes(w.word.toLowerCase())).map(w => w.word)
+            const matches = Array.filterMap(words, w =>
+              lower.includes(w.word.toLowerCase()) ? Result.succeed(w.word) : Result.failVoid
+            )
             return {clean: matches.length === 0, matches}
           }),
 
@@ -143,3 +143,31 @@ export class Moderation extends ServiceMap.Service<Moderation, ModerationShape>(
     })
   )
 }
+
+export class ReportInfo extends Data.Class<{
+  readonly id: string
+  readonly reporterId: string
+  readonly reporterName: string
+  readonly target: ReportTarget
+  readonly targetId: string
+  readonly reason: string
+  readonly status: ReportStatus
+  readonly resolvedBy: string | null
+  readonly resolvedAt: number | null
+  readonly createdAt: number
+}> {}
+
+export class ModerationLogInfo extends Data.Class<{
+  readonly id: string
+  readonly actorId: string
+  readonly action: ModerationAction
+  readonly target: string
+  readonly targetId: string
+  readonly reason: string | null
+  readonly createdAt: number
+}> {}
+
+export class ModerationError extends Schema.TaggedErrorClass<ModerationError>()("ModerationError", {
+  reason: Schema.Literals(["not_found", "already_resolved"]),
+  message: Schema.String,
+}) {}

@@ -1,10 +1,7 @@
-import {Effect, Layer, ServiceMap} from "effect"
+import {Effect, Layer, Schema, ServiceMap} from "effect"
 import {eq} from "drizzle-orm"
 
 import {Database, DatabaseError, schema} from "../database"
-import {BanError} from "./errors"
-
-export {BanError} from "./errors"
 
 interface BanShape {
   readonly ban: (
@@ -84,3 +81,8 @@ export class Ban extends ServiceMap.Service<Ban, BanShape>()("eforum/Ban") {
     })
   )
 }
+
+export class BanError extends Schema.TaggedErrorClass<BanError>()("BanError", {
+  reason: Schema.Literals(["not_found", "already_banned", "self_ban"]),
+  message: Schema.String,
+}) {}

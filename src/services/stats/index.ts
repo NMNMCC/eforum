@@ -1,8 +1,7 @@
-import {Effect, Layer, ServiceMap} from "effect"
+import {Array, Effect, Layer, Option, ServiceMap} from "effect"
 import {between, desc, eq, gte, sql} from "drizzle-orm"
 
 import {Database, DatabaseError, schema} from "../database"
-import {todayStr} from "./helpers"
 
 interface DailyStats {
   date: string
@@ -58,10 +57,15 @@ export class Stats extends ServiceMap.Service<Stats, StatsShape>()("eforum/Stats
                 .where(eq(schema.daily_stats.date, date))
                 .limit(1)
             )
-            if (rows.length === 0) {
-              return {date, newUsers: 0, newPosts: 0, newComments: 0, activeUsers: 0}
-            }
-            return rows[0]
+            return Array.head(rows).pipe(
+              Option.getOrElse(() => ({
+                date,
+                newUsers: 0,
+                newPosts: 0,
+                newComments: 0,
+                activeUsers: 0,
+              }))
+            )
           }),
 
         hotPosts: limit =>
@@ -147,23 +151,28 @@ export class Stats extends ServiceMap.Service<Stats, StatsShape>()("eforum/Stats
                 .where(gte(schema.posts.createdAt, new Date(startMs)))
             )
 
+            const u = Array.head(users).pipe(Option.getOrThrow)
+            const p = Array.head(posts).pipe(Option.getOrThrow)
+            const c = Array.head(comments).pipe(Option.getOrThrow)
+            const a = Array.head(activeRows).pipe(Option.getOrThrow)
+
             yield* db(drizzle =>
               drizzle
                 .insert(schema.daily_stats)
                 .values({
                   date,
-                  new_users: users[0].count,
-                  new_posts: posts[0].count,
-                  new_comments: comments[0].count,
-                  active_users: activeRows[0].count,
+                  new_users: u.count,
+                  new_posts: p.count,
+                  new_comments: c.count,
+                  active_users: a.count,
                 })
                 .onConflictDoUpdate({
                   target: schema.daily_stats.date,
                   set: {
-                    new_users: users[0].count,
-                    new_posts: posts[0].count,
-                    new_comments: comments[0].count,
-                    active_users: activeRows[0].count,
+                    new_users: u.count,
+                    new_posts: p.count,
+                    new_comments: c.count,
+                    active_users: a.count,
                   },
                 })
             )
@@ -171,4 +180,9 @@ export class Stats extends ServiceMap.Service<Stats, StatsShape>()("eforum/Stats
       })
     })
   )
+}
+
+const todayStr = () => {
+  const d = new Date()
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
 }

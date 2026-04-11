@@ -1,16 +1,26 @@
-import {Effect, Layer, ServiceMap} from "effect"
+import {Array, Data, Effect, Layer, Option, Schema, ServiceMap} from "effect"
 import {and, eq, sql} from "drizzle-orm"
 import {parse as uuidParse, v7} from "uuid"
 
+import type {PostStatus} from "../../enums"
 import {pickDefined} from "../_"
-import {Database, DatabaseError, schema} from "../database"
+import {Database, DatabaseError, type DrizzleDatabaseEffect, schema} from "../database"
 import {authorName, paginate} from "../database/helpers"
-import {PostError} from "./errors"
-import {setPostFlag} from "./helpers"
-import type {DraftInfo, PostDetail, PostInfo} from "./types"
 
-export {PostError} from "./errors"
-export type {DraftInfo, PostDetail, PostInfo} from "./types"
+interface PostInfoFields {
+  readonly id: string
+  readonly userId: string
+  readonly sectionId: string
+  readonly title: string
+  readonly status: PostStatus
+  readonly isPinned: boolean
+  readonly voteScore: number
+  readonly commentCount: number
+  readonly viewCount: number
+  readonly createdAt: Date
+  readonly updatedAt: Date
+  readonly authorName: string
+}
 
 interface PostShape {
   readonly list: (opts: {
@@ -71,20 +81,23 @@ export class Post extends ServiceMap.Service<Post, PostShape>()("eforum/Post") {
               })
             )
             return paginate(
-              rows.map(r => ({
-                id: r.id,
-                userId: r.user_id,
-                sectionId: r.section_id,
-                title: r.title,
-                status: r.status,
-                isPinned: r.is_pinned,
-                voteScore: r.vote_score,
-                commentCount: r.comment_count,
-                viewCount: r.view_count,
-                createdAt: r.createdAt,
-                updatedAt: r.updatedAt,
-                authorName: authorName(r.user!),
-              })),
+              rows.map(
+                r =>
+                  new PostInfo({
+                    id: r.id,
+                    userId: r.user_id,
+                    sectionId: r.section_id,
+                    title: r.title,
+                    status: r.status,
+                    isPinned: r.is_pinned,
+                    voteScore: r.vote_score,
+                    commentCount: r.comment_count,
+                    viewCount: r.view_count,
+                    createdAt: r.createdAt,
+                    updatedAt: r.updatedAt,
+                    authorName: authorName(r.user!),
+                  })
+              ),
               limit,
               r => r.id
             )
@@ -99,7 +112,7 @@ export class Post extends ServiceMap.Service<Post, PostShape>()("eforum/Post") {
               })
             )
             if (!row) return yield* new PostError({reason: "not_found", message: "Post not found"})
-            return {
+            return new PostDetail({
               id: row.id,
               userId: row.user_id,
               sectionId: row.section_id,
@@ -117,7 +130,7 @@ export class Post extends ServiceMap.Service<Post, PostShape>()("eforum/Post") {
               authorAvatarUrl: row.user!.profile?.avatar_url ?? null,
               sectionName: row.section!.name,
               tags: row.tags.map(t => ({id: t.id, name: t.name})),
-            } satisfies PostDetail
+            })
           }),
 
         create: (userId, data) =>
@@ -133,7 +146,7 @@ export class Post extends ServiceMap.Service<Post, PostShape>()("eforum/Post") {
                 })
                 .returning({id: schema.posts.id})
             )
-            const id = rows[0].id
+            const id = Array.head(rows).pipe(Option.getOrThrow).id
             if (data.tagIds && data.tagIds.length > 0) {
               yield* db(drizzle =>
                 drizzle
@@ -231,7 +244,7 @@ export class Post extends ServiceMap.Service<Post, PostShape>()("eforum/Post") {
               })
               .from(schema.post_drafts)
               .where(eq(schema.post_drafts.user_id, userId))
-          ),
+          ).pipe(Effect.map(rows => rows.map(r => new DraftInfo(r)))),
 
         deleteDraft: (userId, id) =>
           db(drizzle =>
@@ -243,3 +256,39 @@ export class Post extends ServiceMap.Service<Post, PostShape>()("eforum/Post") {
     })
   )
 }
+
+export class PostInfo extends Data.Class<PostInfoFields> {}
+
+export class PostDetail extends Data.Class<
+  PostInfoFields & {
+    readonly content: string
+    readonly lastReplyAt: number | null
+    readonly authorAvatarUrl: string | null
+    readonly sectionName: string
+    readonly tags: ReadonlyArray<{readonly id: string; readonly name: string}>
+  }
+> {}
+
+export class DraftInfo extends Data.Class<{
+  readonly id: string
+  readonly sectionId: string | null
+  readonly title: string | null
+  readonly content: string | null
+  readonly updatedAt: Date
+}> {}
+
+const setPostFlag = (
+  db: DrizzleDatabaseEffect,
+  id: string,
+  set: Partial<{is_pinned: boolean; status: PostStatus}>
+) =>
+  Effect.gen(function* () {
+    const post = yield* db(d => d.query.posts.findFirst({where: {id}}))
+    if (!post) return yield* new PostError({reason: "not_found", message: "Post not found"})
+    yield* db(d => d.update(schema.posts).set(set).where(eq(schema.posts.id, id)))
+  })
+
+export class PostError extends Schema.TaggedErrorClass<PostError>()("PostError", {
+  reason: Schema.Literals(["not_found", "forbidden", "locked", "limit_reached"]),
+  message: Schema.String,
+}) {}

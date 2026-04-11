@@ -9,9 +9,7 @@ import {
 import {env} from "cloudflare:workers"
 
 import {Api} from "./api/implementations"
-import {Acl} from "./services/acl"
-import {AclGroup} from "./services/acl/group"
-import {AclRole} from "./services/acl/role"
+import {Acl, AclGroup, AclRole} from "./services/acl"
 import {Attachment} from "./services/attachment"
 import {Audit} from "./services/audit"
 import {Auth} from "./services/auth"
@@ -133,7 +131,7 @@ export const AppLayer = ApiLayer.pipe(
 )
 
 // Subset of layers needed by cron triggers (no HTTP routers or API middleware).
-export const ScheduledLayer = Stats.layer.pipe(
+export const ScheduledLayer = Layer.mergeAll(Stats.layer, Attachment.layer).pipe(
   Layer.provide(Database.layer),
   Layer.provideMerge(InfraLayer),
   Layer.provideMerge(ConfigLayer)

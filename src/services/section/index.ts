@@ -1,32 +1,18 @@
-import {Effect, Layer, ServiceMap} from "effect"
+import {Array, Data, Effect, Layer, Option, Schema, ServiceMap} from "effect"
 import {eq} from "drizzle-orm"
 
 import {pickDefined} from "../_"
 import {Database, DatabaseError, schema} from "../database"
-import {SectionError} from "./errors"
-import {buildTree} from "./helpers"
-import type {SectionInfo, SectionTree} from "./types"
 
-export {SectionError} from "./errors"
-export type {SectionInfo, SectionTree} from "./types"
-
-const mapSection = (r: {
-  id: string
-  parent_id: string | null
-  name: string
-  description: string | null
-  sort_order: number
-  rules: string | null
-  post_count: number
-}): SectionInfo => ({
-  id: r.id,
-  parentId: r.parent_id,
-  name: r.name,
-  description: r.description,
-  sortOrder: r.sort_order,
-  rules: r.rules,
-  postCount: r.post_count,
-})
+interface SectionInfoFields {
+  readonly id: string
+  readonly parentId: string | null
+  readonly name: string
+  readonly description: string | null
+  readonly sortOrder: number
+  readonly rules: string | null
+  readonly postCount: number
+}
 
 interface SectionShape {
   readonly list: () => Effect.Effect<SectionInfo[], DatabaseError>
@@ -83,7 +69,7 @@ export class Section extends ServiceMap.Service<Section, SectionShape>()("eforum
                 })
                 .returning({id: schema.sections.id})
             )
-            return {id: rows[0].id}
+            return {id: Array.head(rows).pipe(Option.getOrThrow).id}
           }),
 
         update: (id, updates) =>
@@ -121,3 +107,45 @@ export class Section extends ServiceMap.Service<Section, SectionShape>()("eforum
     })
   )
 }
+
+export class SectionInfo extends Data.Class<SectionInfoFields> {}
+
+export class SectionTree extends Data.Class<
+  SectionInfoFields & {readonly children: ReadonlyArray<SectionTree>}
+> {}
+
+const mapSection = (r: {
+  id: string
+  parent_id: string | null
+  name: string
+  description: string | null
+  sort_order: number
+  rules: string | null
+  post_count: number
+}): SectionInfo =>
+  new SectionInfo({
+    id: r.id,
+    parentId: r.parent_id,
+    name: r.name,
+    description: r.description,
+    sortOrder: r.sort_order,
+    rules: r.rules,
+    postCount: r.post_count,
+  })
+
+const buildTree = (flat: SectionInfo[]): SectionTree[] => {
+  const childMap = new Map<string | null, SectionInfo[]>()
+  for (const s of flat) {
+    const list = childMap.get(s.parentId) ?? []
+    list.push(s)
+    childMap.set(s.parentId, list)
+  }
+  const toTree = (s: SectionInfo): SectionTree =>
+    new SectionTree({...s, children: (childMap.get(s.id) ?? []).map(toTree)})
+  return (childMap.get(null) ?? []).map(toTree)
+}
+
+export class SectionError extends Schema.TaggedErrorClass<SectionError>()("SectionError", {
+  reason: Schema.Literals(["not_found"]),
+  message: Schema.String,
+}) {}

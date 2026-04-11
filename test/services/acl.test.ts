@@ -2,7 +2,7 @@ import {Effect} from "effect"
 import {expect, layer} from "@effect/vitest"
 
 import {Acl, AclError} from "../../src/services/acl"
-import {ACL_ALLOW, ACL_NEVER} from "../../src/services/acl/permissions"
+import {ACL_ALLOW, ACL_NEVER} from "../../src/services/acl"
 import {
   AclTestLayer,
   seedAclEntry,

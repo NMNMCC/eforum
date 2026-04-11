@@ -1,10 +1,7 @@
-import {Effect, Layer, ServiceMap} from "effect"
+import {Effect, Layer, Schema, ServiceMap} from "effect"
 
 import {Acl, type Permission} from "../acl"
 import {DatabaseError} from "../database"
-import {GuardError} from "./errors"
-
-export {GuardError} from "./errors"
 
 interface GuardShape {
   readonly requireAdmin: (userId: string) => Effect.Effect<void, GuardError | DatabaseError>
@@ -29,13 +26,6 @@ interface GuardShape {
     permission: Permission,
     sectionId?: string
   ) => Effect.Effect<void, GuardError | DatabaseError>
-}
-
-const modActionMap: Record<string, Permission> = {
-  pin: "m_pin",
-  unpin: "m_pin",
-  lock: "m_lock",
-  unlock: "m_lock",
 }
 
 export class Guard extends ServiceMap.Service<Guard, GuardShape>()("eforum/Guard") {
@@ -70,7 +60,6 @@ export class Guard extends ServiceMap.Service<Guard, GuardShape>()("eforum/Guard
         authorizeContent: (userId, _resource, action, ownerId, sectionId) =>
           Effect.gen(function* () {
             if (userId === ownerId) return {isPrivileged: false}
-            // Non-owner: need moderator edit permission
             const canModEdit = yield* acl.check(
               userId,
               action === "remove" ? "m_delete" : "m_edit",
@@ -110,3 +99,15 @@ export class Guard extends ServiceMap.Service<Guard, GuardShape>()("eforum/Guard
     })
   )
 }
+
+const modActionMap: Record<string, Permission> = {
+  pin: "m_pin",
+  unpin: "m_pin",
+  lock: "m_lock",
+  unlock: "m_lock",
+}
+
+export class GuardError extends Schema.TaggedErrorClass<GuardError>()("GuardError", {
+  reason: Schema.Literals(["forbidden"]),
+  message: Schema.String,
+}) {}

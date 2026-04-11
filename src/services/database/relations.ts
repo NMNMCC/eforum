@@ -60,7 +60,6 @@ export const relations = defineRelations(schema, r => ({
       from: r.posts.id.through(r.link_post_tag.post_id),
       to: r.tags.id.through(r.link_post_tag.tag_id),
     }),
-    attachments: r.many.attachments({from: r.posts.id, to: r.attachments.post_id}),
   },
   post_drafts: {
     user: r.one.users({from: r.post_drafts.user_id, to: r.users.id}),
@@ -72,9 +71,15 @@ export const relations = defineRelations(schema, r => ({
       to: r.posts.id.through(r.link_post_tag.post_id),
     }),
   },
+  extension_groups: {
+    extensions: r.many.extensions({from: r.extension_groups.id, to: r.extensions.group_id}),
+  },
+  extensions: {
+    group: r.one.extension_groups({from: r.extensions.group_id, to: r.extension_groups.id}),
+  },
   attachments: {
     user: r.one.users({from: r.attachments.user_id, to: r.users.id}),
-    post: r.one.posts({from: r.attachments.post_id, to: r.posts.id}),
+    group: r.one.extension_groups({from: r.attachments.group_id, to: r.extension_groups.id}),
   },
   comments: {
     post: r.one.posts({from: r.comments.post_id, to: r.posts.id}),

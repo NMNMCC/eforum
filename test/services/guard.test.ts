@@ -1,7 +1,7 @@
 import {Effect} from "effect"
 import {expect, layer} from "@effect/vitest"
 
-import {ACL_ALLOW} from "../../src/services/acl/permissions"
+import {ACL_ALLOW} from "../../src/services/acl"
 import {Guard, GuardError} from "../../src/services/guard"
 import {
   GuardTestLayer,

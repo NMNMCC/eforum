@@ -48,3 +48,9 @@ export const PointAction = Schema.Literals([
   "penalty",
 ])
 export type PointAction = typeof PointAction.Type
+
+export const AttachmentTarget = Schema.Literals(["post", "comment"])
+export type AttachmentTarget = typeof AttachmentTarget.Type
+
+export const AttachmentCategory = Schema.Literals(["none", "image", "audio", "video"])
+export type AttachmentCategory = typeof AttachmentCategory.Type
